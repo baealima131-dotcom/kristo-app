@@ -20,8 +20,11 @@ import {
 import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import { apiGet } from "@/src/lib/kristoApi";
+import { LinearGradient } from "expo-linear-gradient";
+import { apiGet, getApiBase } from "@/src/lib/kristoApi";
 import { getKristoHeaders } from "@/src/lib/kristoHeaders";
+import { openDirectMessageThread } from "@/src/lib/directMessagesApi";
+import { getSessionSync } from "@/src/lib/kristoSession";
 
 const GOLD = "#F4D06F";
 const BG = "#07111F";
@@ -138,14 +141,20 @@ function InfoRow({
   if (!text(value)) return null;
 
   return (
-    <View style={styles.infoRow}>
-      <View style={styles.infoIcon}>
+    <View style={styles.infoRow} accessible accessibilityLabel={`${label}: ${value}`}>
+      <View style={styles.infoSeparator} />
+      <LinearGradient
+        colors={["rgba(244,208,111,0.18)", "rgba(244,208,111,0.05)"]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.infoIcon}
+      >
         <Ionicons
           name={icon}
           size={18}
           color={GOLD}
         />
-      </View>
+      </LinearGradient>
 
       <View style={styles.infoText}>
         <Text style={styles.infoLabel}>
@@ -168,7 +177,13 @@ export default function MoreAboutMemberScreen() {
     userId?: string;
     name?: string;
     avatarUrl?: string;
+    source?: string;
   }>();
+
+  // Opened from a scanned Kristo user QR: offer Message (the existing DM thread is reused).
+  const fromQr = text(params.source) === "qr";
+  const [messageBusy, setMessageBusy] = useState(false);
+  const [messageError, setMessageError] = useState("");
 
   const userId = text(params.userId);
   const routeName =
@@ -273,10 +288,16 @@ export default function MoreAboutMemberScreen() {
       routeName
   );
 
-  const avatarUrl = text(
+  const rawAvatar = text(
     profile?.avatarUrl ||
       routeAvatar
   );
+  // A stored path like /uploads/... is served by the Kristo API host.
+  const avatarUrl = rawAvatar.startsWith("/") ? `${getApiBase()}${rawAvatar}` : rawAvatar;
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
 
   const role = text(
     profile?.churchRole ||
@@ -429,34 +450,56 @@ export default function MoreAboutMemberScreen() {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.heroCard}>
-          <View style={styles.avatarShell}>
-            {avatarUrl ? (
-              <Image
-                source={{
-                  uri: avatarUrl,
-                }}
-                style={styles.avatar}
-              />
-            ) : (
-              <Text style={styles.initials}>
-                {initials(name)}
-              </Text>
-            )}
-          </View>
+        <LinearGradient
+          colors={["#13213A", "#0B1628", "#0A1322"]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={styles.heroCard}
+        >
+          <LinearGradient
+            colors={["#F8E3A0", "#D9AE48", "#F4D06F"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.avatarRing}
+          >
+            <View style={styles.avatarShell}>
+              {avatarUrl && !avatarFailed ? (
+                <Image
+                  source={{
+                    uri: avatarUrl,
+                  }}
+                  style={styles.avatar}
+                  onError={() => setAvatarFailed(true)}
+                  accessibilityLabel={`${name} profile photo`}
+                />
+              ) : (
+                <LinearGradient
+                  colors={["#22345A", "#111C33"]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.avatarFallback}
+                >
+                  <Text style={styles.initials} accessibilityLabel={`${name} initials`}>
+                    {initials(name)}
+                  </Text>
+                </LinearGradient>
+              )}
+            </View>
+          </LinearGradient>
 
           <Text
             style={styles.name}
             numberOfLines={2}
+            accessibilityRole="header"
           >
             {name}
           </Text>
 
           {role ? (
-            <View style={styles.rolePill}>
+            <View style={styles.rolePill} accessibilityLabel={`Role: ${role}`}>
               <Ionicons
-                name="shield-checkmark-outline"
-                size={14}
+                name="shield-checkmark"
+                size={11}
                 color={GOLD}
               />
 
@@ -479,7 +522,62 @@ export default function MoreAboutMemberScreen() {
               }
             </Text>
           ) : null}
-        </View>
+
+          {fromQr && userId && userId !== text(getSessionSync()?.userId) ? (
+            <Pressable
+              style={({ pressed }) => [styles.messageButton, (pressed || messageBusy) && { opacity: 0.7 }]}
+              disabled={messageBusy}
+              accessibilityRole="button"
+              accessibilityLabel={`Message ${name}`}
+              onPress={async () => {
+                setMessageBusy(true);
+                setMessageError("");
+                try {
+                  // Same room for the same two people: an existing thread opens, none is duplicated.
+                  const thread = await openDirectMessageThread({ targetUserId: userId });
+                  router.push({
+                    pathname: "/(tabs)/profile/messages/[id]",
+                    params: {
+                      id: thread.roomId,
+                      title: thread.title || name,
+                      sub: thread.subtitle || "Direct message",
+                      avatar: thread.avatarUri || avatarUrl || "",
+                      roomKind: "direct",
+                      peerUserId: thread.peerUserId || userId,
+                      churchId: thread.churchId,
+                    },
+                  } as any);
+                } catch (error: any) {
+                  const msg = String(error?.message || error || "Could not open conversation.");
+                  setMessageError(/blocked/i.test(msg) ? "Messaging is unavailable for this conversation." : msg);
+                } finally {
+                  setMessageBusy(false);
+                }
+              }}
+            >
+              <LinearGradient
+                colors={["#F8E08E", "#E9C25A", "#D8AA43"]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.messageButtonFill}
+              >
+                {messageBusy ? (
+                  <ActivityIndicator color="#1A1205" size="small" />
+                ) : (
+                  <Ionicons name="chatbubble-ellipses" size={19} color="#1A1205" />
+                )}
+                <Text style={styles.messageButtonText}>Message</Text>
+              </LinearGradient>
+            </Pressable>
+          ) : null}
+
+          {fromQr && messageError ? (
+            <View style={styles.messageError} accessibilityLiveRegion="polite">
+              <Ionicons name="alert-circle-outline" size={16} color="#FFC9C9" />
+              <Text style={styles.messageErrorText}>{messageError}</Text>
+            </View>
+          ) : null}
+        </LinearGradient>
 
         {loading ? (
           <View style={styles.stateCard}>
@@ -507,11 +605,15 @@ export default function MoreAboutMemberScreen() {
         ) : (
           <>
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>
-                Public information
-              </Text>
+              <View style={styles.sectionHeader}>
+                <View style={styles.sectionAccent} />
+                <Text style={styles.sectionTitle} accessibilityRole="header">
+                  Public information
+                </Text>
+              </View>
 
               <View style={styles.card}>
+                <View style={styles.cardRows}>
                 <InfoRow
                   icon="calendar-outline"
                   label="Kristo member since"
@@ -597,15 +699,20 @@ export default function MoreAboutMemberScreen() {
                     </Text>
                   </View>
                 ) : null}
+                </View>
               </View>
             </View>
 
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>
-                Church journey
-              </Text>
+              <View style={styles.sectionHeader}>
+                <View style={styles.sectionAccent} />
+                <Text style={styles.sectionTitle} accessibilityRole="header">
+                  Church journey
+                </Text>
+              </View>
 
               <View style={styles.card}>
+                <View style={styles.cardRows}>
                 <InfoRow
                   icon="trail-sign-outline"
                   label="Churches joined"
@@ -744,6 +851,7 @@ export default function MoreAboutMemberScreen() {
                       </View>
                     )
                 }
+                </View>
               </View>
             </View>
 
@@ -766,6 +874,85 @@ export default function MoreAboutMemberScreen() {
 }
 
 const styles = StyleSheet.create({
+  messageButton: {
+    marginTop: 20,
+    alignSelf: "stretch",
+    borderRadius: 18,
+    shadowColor: "#E9C25A",
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  messageButtonFill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 9,
+    minHeight: 52,
+    borderRadius: 18,
+    paddingHorizontal: 22,
+  },
+  avatarRing: {
+    padding: 2.5,
+    borderRadius: 56,
+  },
+  avatarFallback: {
+    width: "100%",
+    height: "100%",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginBottom: 10,
+    marginLeft: 4,
+  },
+  sectionAccent: {
+    width: 14,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: "rgba(244,208,111,0.75)",
+  },
+  cardRows: {
+    // Pulls the first row's top separator out of view (the card clips it).
+    marginTop: -1,
+    paddingBottom: 2,
+  },
+  infoSeparator: {
+    position: "absolute",
+    top: 0,
+    left: 70,
+    right: 16,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(255,255,255,0.07)",
+  },
+  messageError: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 10,
+    alignSelf: "stretch",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    backgroundColor: "rgba(120,20,30,0.35)",
+    borderWidth: 1,
+    borderColor: "rgba(255,140,140,0.35)",
+  },
+  messageErrorText: {
+    color: "#FFE1E1",
+    fontSize: 13,
+    flexShrink: 1,
+  },
+  messageButtonText: {
+    color: "#1A1205",
+    fontSize: 16,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
   screen: {
     flex: 1,
     backgroundColor: BG,
@@ -821,27 +1008,30 @@ const styles = StyleSheet.create({
 
   heroCard: {
     alignItems: "center",
-    padding: 22,
-    borderRadius: 26,
+    paddingTop: 28,
+    paddingBottom: 22,
+    paddingHorizontal: 22,
+    borderRadius: 28,
     borderWidth: 1,
-    borderColor:
-      "rgba(244,208,111,0.24)",
-    backgroundColor:
-      "rgba(244,208,111,0.055)",
+    borderColor: "rgba(244,208,111,0.20)",
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 8,
   },
 
   avatarShell: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
+    width: 100,
+    height: 100,
+    borderRadius: 50,
     alignItems: "center",
     justifyContent: "center",
     overflow: "hidden",
-    borderWidth: 2,
-    borderColor:
-      "rgba(244,208,111,0.72)",
-    backgroundColor:
-      "rgba(244,208,111,0.10)",
+    borderWidth: 3,
+    borderColor: "#0B1628",
+    backgroundColor: "#111C33",
   },
 
   avatar: {
@@ -851,14 +1041,17 @@ const styles = StyleSheet.create({
 
   initials: {
     color: GOLD,
-    fontSize: 31,
-    fontWeight: "900",
+    fontSize: 34,
+    fontWeight: "800",
+    letterSpacing: 1.5,
   },
 
   name: {
     color: "#FFFFFF",
-    fontSize: 22,
-    fontWeight: "900",
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: "800",
+    letterSpacing: 0.2,
     textAlign: "center",
     marginTop: 14,
   },
@@ -866,94 +1059,92 @@ const styles = StyleSheet.create({
   rolePill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    marginTop: 9,
+    gap: 5,
+    marginTop: 8,
     borderRadius: 999,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    backgroundColor:
-      "rgba(244,208,111,0.10)",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(244,208,111,0.45)",
+    backgroundColor: "rgba(244,208,111,0.08)",
   },
 
   roleText: {
     color: GOLD,
     fontSize: 11,
-    fontWeight: "900",
+    lineHeight: 14,
+    fontWeight: "700",
+    letterSpacing: 0.9,
+    textTransform: "uppercase",
   },
 
   fact: {
-    color:
-      "rgba(255,255,255,0.70)",
+    color: "rgba(255,255,255,0.68)",
     fontSize: 13,
     lineHeight: 19,
-    fontWeight: "700",
+    fontWeight: "500",
     textAlign: "center",
-    marginTop: 13,
+    marginTop: 12,
+    paddingHorizontal: 6,
   },
 
   section: {
-    marginTop: 22,
+    marginTop: 26,
   },
 
   sectionTitle: {
-    color:
-      "rgba(255,255,255,0.68)",
-    fontSize: 12,
-    fontWeight: "900",
-    letterSpacing: 0.8,
+    color: "rgba(255,255,255,0.62)",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.4,
     textTransform: "uppercase",
-    marginBottom: 9,
-    marginLeft: 3,
   },
 
   card: {
-    borderRadius: 22,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: BORDER,
-    backgroundColor: CARD,
+    borderColor: "rgba(255,255,255,0.08)",
+    backgroundColor: "rgba(255,255,255,0.035)",
     overflow: "hidden",
   },
 
   infoRow: {
-    minHeight: 67,
+    minHeight: 66,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 15,
-    borderBottomWidth:
-      StyleSheet.hairlineWidth,
-    borderBottomColor:
-      "rgba(255,255,255,0.08)",
+    paddingHorizontal: 16,
+    paddingVertical: 11,
   },
 
   infoIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor:
-      "rgba(244,208,111,0.09)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(244,208,111,0.30)",
   },
 
   infoText: {
     flex: 1,
     minWidth: 0,
-    marginLeft: 12,
+    marginLeft: 14,
   },
 
   infoLabel: {
-    color: MUTED,
-    fontSize: 10,
-    fontWeight: "800",
+    color: "rgba(255,255,255,0.50)",
+    fontSize: 10.5,
+    fontWeight: "700",
     textTransform: "uppercase",
-    letterSpacing: 0.55,
+    letterSpacing: 0.9,
   },
 
   infoValue: {
     color: "#FFFFFF",
-    fontSize: 14,
-    lineHeight: 19,
-    fontWeight: "800",
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: "700",
     marginTop: 3,
   },
 
@@ -996,12 +1187,10 @@ const styles = StyleSheet.create({
 
   historyItem: {
     flexDirection: "row",
-    paddingHorizontal: 17,
+    paddingHorizontal: 18,
     paddingVertical: 15,
-    borderBottomWidth:
-      StyleSheet.hairlineWidth,
-    borderBottomColor:
-      "rgba(255,255,255,0.08)",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255,255,255,0.07)",
   },
 
   historyDot: {

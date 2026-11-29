@@ -126,11 +126,11 @@ function ShareControlAction({
 }
 
 function ChurchShareControl({
-  onAnnouncement,
+  onTikTok,
   onStatus,
   onTestimony,
 }: {
-  onAnnouncement: () => void;
+  onTikTok: () => void;
   onStatus: () => void;
   onTestimony: () => void;
 }) {
@@ -170,12 +170,12 @@ function ChurchShareControl({
 
       <View style={s.shareControlActions}>
         <ShareControlAction
-          label="Announcement"
-          icon="megaphone"
-          color="#E2BD61"
-          backgroundColor="rgba(226,189,97,0.12)"
-          borderColor="rgba(226,189,97,0.48)"
-          onPress={onAnnouncement}
+          label="TikTok"
+          icon="logo-tiktok"
+          color="#F2F2F2"
+          backgroundColor="rgba(255,255,255,0.08)"
+          borderColor="rgba(255,255,255,0.38)"
+          onPress={onTikTok}
         />
 
         <ShareControlAction
@@ -539,9 +539,9 @@ export default function MyChurchRoom() {
       >
         <View style={s.sectionBlock}>
           <ChurchShareControl
-            onAnnouncement={() =>
+            onTikTok={() =>
               router.push(
-                "/more/my-church-room/announcements/create" as any
+                "/more/my-church-room/tiktok" as any
               )
             }
             onStatus={() =>
@@ -558,7 +558,28 @@ export default function MyChurchRoom() {
         </View>
 
         <View style={s.sectionBlock}>
-          <Text style={t.section}>Church Activity</Text>
+          <View style={s.activityHeaderRow}>
+            <Text style={t.section}>Church Activity</Text>
+            {/* Announcement moved here from Share Control: same composer, same permissions. */}
+            <Pressable
+              onPress={() =>
+                router.push(
+                  "/more/my-church-room/announcements/create" as any
+                )
+              }
+              hitSlop={8}
+              style={({ pressed }) => [
+                s.announcementPill,
+                pressed ? { opacity: 0.85, transform: [{ scale: 0.97 }] } : null,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Create announcement"
+            >
+              <Ionicons name="add" size={15} color="#E2BD61" />
+              <Ionicons name="megaphone" size={13} color="#E2BD61" />
+              <Text style={t.announcementPillText}>Announcement</Text>
+            </Pressable>
+          </View>
           {activityInitialLoading &&
           roomFeedItems.length === 0 ? (
             <View style={s.activityLoadingState}>
@@ -636,6 +657,23 @@ export default function MyChurchRoom() {
 }
 
 const s = StyleSheet.create({
+  activityHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  announcementPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "rgba(226,189,97,0.48)",
+    backgroundColor: "rgba(226,189,97,0.10)",
+  },
   screen: { flex: 1, backgroundColor: BG } as ViewStyle,
 
   header: {
@@ -874,6 +912,12 @@ const s = StyleSheet.create({
 });
 
 const t = StyleSheet.create({
+  announcementPillText: {
+    color: "#E2BD61",
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  } as TextStyle,
   royalHeaderTitle: {
     flex: 1,
     color: "#E8C15B",

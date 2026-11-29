@@ -6,6 +6,7 @@ import {
   Text,
   View,
   type StyleProp,
+  type TextStyle,
   type ViewStyle,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -18,6 +19,7 @@ import {
 import { HOME_FEED_GOLD } from "./theme";
 import { openChurchOverviewFromFeedItem } from "@/src/lib/churchProfileNavigation";
 import { youtubeChannelPageUrl } from "@/src/lib/externalCreatorPage";
+import { isExternalVideoAccountLink } from "@/src/lib/videoAccountKey";
 import {
   canOpenVideoAccountOverview,
   openVideoAccountOverviewFromFeedItem,
@@ -33,6 +35,8 @@ type Props = {
   variant?: Variant;
   part?: Part;
   style?: StyleProp<ViewStyle>;
+  /** Optional extra style for the name (e.g. the TikTok feed's refined overlay name). */
+  nameStyle?: StyleProp<TextStyle>;
   source?: string;
   /** When false, only the avatar opens the profile (e.g. member-authored church room posts). */
   nameOpensProfile?: boolean;
@@ -51,6 +55,7 @@ export const FeedChurchBrandRow = memo(function FeedChurchBrandRow({
   variant = "premium",
   part = "all",
   style,
+  nameStyle,
   source,
   nameOpensProfile = true,
   deferAvatarLoad = false,
@@ -64,7 +69,8 @@ export const FeedChurchBrandRow = memo(function FeedChurchBrandRow({
     [item]
   );
   // Video links belong to an external YouTube/TikTok/Facebook account, not a Kristo church.
-  const externalVideoAccount = String(item?.source || "").trim().toLowerCase() === "system-admin-video-link";
+  // Church Video Links (linkOwnerType "church") are the church's own: they open the Church Overview.
+  const externalVideoAccount = isExternalVideoAccountLink(item);
   // Video links: avatar and name open the in-app Video Account Overview (app/video-account.tsx),
   // never the external page. A link without account id / profile URL / name is not clickable.
   const videoAccountOpenable = useMemo(
@@ -139,7 +145,7 @@ export const FeedChurchBrandRow = memo(function FeedChurchBrandRow({
 
   const nameNode = churchName ? (
     <View style={styles.churchNameRow}>
-      <Text style={churchNameStyle} numberOfLines={1}>
+      <Text style={nameStyle ? [churchNameStyle, nameStyle] : churchNameStyle} numberOfLines={1}>
         {churchName}
       </Text>
       {churchVerified ? (

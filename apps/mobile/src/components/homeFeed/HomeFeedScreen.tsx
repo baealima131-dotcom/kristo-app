@@ -4148,6 +4148,7 @@ export default function HomeFeedScreen() {
         <HomeFeedShareSheet
           visible={shareSheetOpen}
           payload={sharePayload}
+          sourceItem={shareSourceItem}
           onClose={() => setShareSheetOpen(false)}
           onOpenShareToChat={() => setShareToChatOpen(true)}
         />

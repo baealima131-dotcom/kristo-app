@@ -18,12 +18,18 @@ export function openChurchProfile(
   } as any);
 }
 
+/** Opened from inside the TikTok-only feed (sources "tiktok-feed…"): use the feed's own stack. */
+export function isTikTokFeedSource(source?: string): boolean {
+  return String(source || "").trim().startsWith("tiktok-feed");
+}
+
 /** Church profile in the Church Overview style (Home feed video avatar). */
 export function openChurchOverviewFromFeedItem(item: any, params?: { source?: string }) {
   const id = String(homeFeedRowChurchId(item) || "").trim();
   if (!id) return;
   router.push({
-    pathname: "/church-overview/[churchId]",
+    // From the TikTok-only feed: inside its stack, so the feed (and its player) stays mounted.
+    pathname: isTikTokFeedSource(params?.source) ? "/video-links/church-overview/[churchId]" : "/church-overview/[churchId]",
     params: {
       churchId: id,
       churchName: String(item?.churchName || item?.churchLabel || "").trim() || undefined,

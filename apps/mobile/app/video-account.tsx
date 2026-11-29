@@ -16,6 +16,7 @@ import {
 } from "@/src/lib/videoAccountApi";
 import { videoAccountPlatformLabel } from "@/src/lib/videoAccountKey";
 import { queueHomeFeedWatchRequest } from "@/src/lib/homeFeedWatchRequest";
+import { TikTokCreatorEmbed, tiktokHandleFromAccountKey } from "@/src/components/videoLinks/TikTokCreatorEmbed";
 
 /**
  * Video Account Overview: the YouTube / TikTok / Facebook account behind System Admin video links,
@@ -76,11 +77,16 @@ export default function VideoAccountOverviewScreen() {
   }, [load]);
 
   const provider = data?.account.provider || providerParam;
-  const name = data?.account.name || nameParam || "Akaunti ya video";
+  const keyHandle = (data?.account.provider || providerParam) === "tiktok" ? tiktokHandleFromAccountKey(data?.account.key || key) : "";
+  const name = data?.account.name || nameParam || (keyHandle ? `@${keyHandle}` : "Akaunti ya video");
   const avatar = !avatarFailed ? data?.account.avatarUrl || avatarParam : "";
   const items = data?.items || [];
   const videoCount = data?.videoCount ?? 0;
   const platformLabel = videoAccountPlatformLabel(provider);
+  // TikTok accounts with a real @handle also show TikTok's official Creator Profile embed;
+  // name-only accounts (and YouTube / Facebook) keep the page as it was.
+  const tiktokHandle = keyHandle;
+  const [creatorEmbedFailed, setCreatorEmbedFailed] = useState(false);
 
   // Plays in the existing Home Watch: queue the row, then go back to Home (which opens it).
   const openVideo = useCallback((item: any) => {
@@ -145,6 +151,13 @@ export default function VideoAccountOverviewScreen() {
             <Text style={s.statValue}>{videoCount}</Text>
             <Text style={s.statLabel}>Video kwenye Kristo App</Text>
           </View>
+
+          {tiktokHandle && !creatorEmbedFailed ? (
+            <>
+              <Text style={s.sectionLabel}>TikTok Profile</Text>
+              <TikTokCreatorEmbed handle={tiktokHandle} onUnavailable={() => setCreatorEmbedFailed(true)} />
+            </>
+          ) : null}
 
           <Text style={s.sectionLabel}>Videos</Text>
           {items.length ? (

@@ -45,3 +45,27 @@ export async function fetchVideoAccountOverview(params: {
   cache.set(params.key, { at: Date.now(), data });
   return data;
 }
+
+export type TikTokLinkFeed = { videoCount: number; items: any[] };
+
+let tiktokFeedCache: { at: number; data: TikTokLinkFeed } | null = null;
+
+export function peekTikTokLinkFeed(): TikTokLinkFeed | null {
+  return tiktokFeedCache && Date.now() - tiktokFeedCache.at < CACHE_TTL_MS ? tiktokFeedCache.data : null;
+}
+
+/**
+ * Read-only: GET /api/video-accounts?feed=tiktok&include=kristo (Home long-press vertical feed):
+ * TikTok posts plus the Testimony / Announcement posts of the viewer's own church (My Church Room).
+ */
+export async function fetchTikTokLinkFeed(): Promise<TikTokLinkFeed> {
+  const response: any = await apiGet("/api/video-accounts?feed=tiktok&include=kristo", {
+    headers: getKristoHeaders() as any,
+  });
+  if (!response || response.ok !== true || !Array.isArray(response.items)) {
+    throw new Error(String(response?.error || "Video za TikTok hazikupatikana."));
+  }
+  const data: TikTokLinkFeed = { videoCount: Number(response.videoCount) || 0, items: response.items };
+  tiktokFeedCache = { at: Date.now(), data };
+  return data;
+}

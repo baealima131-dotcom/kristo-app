@@ -4627,6 +4627,25 @@ function MediaStudioScreen() {
                     <Text style={s.cardHint}>Review flagged posts</Text>
                   </Pressable>
                 ) : null}
+
+                {isActualChurchPastor || isApprovedMediaHost ? (
+                  // Church Video Links: Pastor and Trusted Hosts only (the server checks again).
+                  <Pressable
+                    onPress={() => mediaRouterPush("/(tabs)/more/media/video-links", "church-video-links-card")}
+                    style={({ pressed }) => [s.smallCard, s.glassVideoLinks, pressed ? s.pressed : null]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Video Links"
+                  >
+                    <View style={s.cardAura} />
+                    <View style={s.cardTopShine} />
+                    <View style={[s.iconRing, s.ringVideoLinks]}>
+                      <Ionicons name="link-outline" size={27} color="#93C5FD" />
+                    </View>
+                    <Text style={s.smallTitle}>Video</Text>
+                    <Text style={s.smallSub}>Links</Text>
+                    <Text style={s.cardHint}>YouTube • TikTok • Facebook</Text>
+                  </Pressable>
+                ) : null}
                 </View>
               </ScrollView>
             </>
@@ -6653,6 +6672,12 @@ showcaseBadgeText: {
   ringStorageMedia: { borderColor: "rgba(125,211,252,0.68)", shadowColor: "#7DD3FC", shadowOpacity: 0.35, shadowRadius: 16 },
   ringStorageChurch: { borderColor: "rgba(244,201,93,0.70)", shadowColor: "#F4C95D", shadowOpacity: 0.36, shadowRadius: 16 },
   ringStorageReports: { borderColor: "rgba(252,165,165,0.68)", shadowColor: "#FCA5A5", shadowOpacity: 0.35, shadowRadius: 16 },
+  glassVideoLinks: {
+    borderColor: "rgba(147,197,253,0.50)",
+    backgroundColor: "rgba(59,130,246,0.12)",
+    shadowColor: "#93C5FD",
+  },
+  ringVideoLinks: { borderColor: "rgba(147,197,253,0.68)", shadowColor: "#93C5FD", shadowOpacity: 0.35, shadowRadius: 16 },
 
   dashboardToolsScroll: {
     marginTop: 20,

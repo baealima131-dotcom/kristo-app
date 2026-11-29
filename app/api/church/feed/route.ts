@@ -63,6 +63,13 @@ import {
   summarizeActiveMediaSchedule,
 } from "@/lib/mediaScheduleLock";
 import {
+  feedItemVisibility,
+  isDeletedFeedItem,
+  isDiscoverableFeedItem,
+  isHiddenByReportsFeedItem,
+  isStrictChurchFeedDiscoverable,
+} from "@/app/api/_lib/feedVisibility";
+import {
   formatLocalIsoDateFromMs,
   localCalendarDateFromString,
 } from "@/lib/scheduleDateUtils";
@@ -2829,9 +2836,6 @@ async function viewerHasActiveChurchMembership(churchId: string, userId?: string
   return !!active && String(active.churchId || "").trim() === cid;
 }
 
-function feedItemVisibility(item: any) {
-  return String(item?.visibility || item?.audience || "public").toLowerCase();
-}
 
 function feedItemScopeLabel(item: any): "GLOBAL" | "CHURCH" {
   if (isMediaScheduleFeedItem(item)) return "CHURCH";
@@ -2881,64 +2885,9 @@ function isGlobalFeedDiscoverable(item: any, viewerChurchId: string) {
   return Boolean(viewerCid && itemChurchId === viewerCid);
 }
 
-/** Church tab/room: only the viewer's church (+ discoverability rules). */
-function isStrictChurchFeedDiscoverable(item: any, viewerChurchId: string) {
-  const itemChurchId = String(item?.churchId || "").trim();
-  const ownerCid = String(item?.ownerChurchId || "").trim();
-  const viewerCid = String(viewerChurchId || "").trim();
-  if (!viewerCid) return false;
 
-  if (itemChurchId && itemChurchId !== viewerCid) {
-    if (!ownerCid || ownerCid !== viewerCid) return false;
-  }
 
-  return isDiscoverableFeedItem(item, viewerChurchId);
-}
 
-function isDeletedFeedItem(item: any) {
-  if (item?.deleted === true) return true;
-  if (String(item?.deletedAt || "").trim()) return true;
-  const status = String(item?.status || item?.scheduleStatus || "").trim().toLowerCase();
-  return status === "deleted";
-}
-
-function isHiddenByReportsFeedItem(item: any) {
-  // Also leaves out video links a System Admin hid from the Home Feed.
-  return item?.hiddenByReports === true || item?.hiddenBySystemAdmin === true;
-}
-
-function isDiscoverableFeedItem(item: any, viewerChurchId: string) {
-  if (isDeletedFeedItem(item)) return false;
-  if (isHiddenByReportsFeedItem(item)) return false;
-
-  const itemChurchId = String(item?.churchId || "").trim();
-  const viewerCid = String(viewerChurchId || "").trim();
-
-  if (isMediaScheduleFeedItem(item)) {
-    return Boolean(viewerCid);
-  }
-
-  const visibility = feedItemVisibility(item);
-  const member = Boolean(String(viewerChurchId || "").trim());
-
-  if (visibility.includes("church")) {
-    return member && itemChurchId === viewerCid;
-  }
-
-  if (member) {
-    if (
-      visibility.includes("public") ||
-      visibility.includes("global") ||
-      visibility.includes("members")
-    ) {
-      return true;
-    }
-
-    return itemChurchId === viewerCid;
-  }
-
-  return visibility.includes("public") || visibility.includes("global");
-}
 
 async function resolveViewerChurchId(
   req: NextRequest,
@@ -3156,6 +3105,8 @@ async function handleFeedGet(
       const storageItems = (await listFeedItems())
         .filter((x: any) => !isDeletedFeedItem(x))
         .filter((x: any) => String(x?.churchId || "") === viewerChurchId)
+        // Church Video Links are managed in Media → Video Links, not in church storage.
+        .filter((x: any) => !isExternalVideoLinkFeedItem(x))
         .filter((x: any) => (storageMode === "media" ? isMediaOwnedFeedItem(x) : true))
         .filter((x) => (type ? x.type === type : true))
         .slice()
@@ -3291,6 +3242,9 @@ async function handleFeedGet(
     const allRows = rawRows
       .filter((x: any) => {
         if (isDeletedFeedItem(x)) return false;
+        // Church Video Links carry the church's id but belong to the Home Feed only; the church
+        // feed / room stays as it was.
+        if (!isGlobalFeedScope && isExternalVideoLinkFeedItem(x)) return false;
         const isMediaUpload =
           String(x?.source || "") === "media-upload" ||
           String(x?.ownershipType || "") === "media";

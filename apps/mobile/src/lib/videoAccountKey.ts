@@ -53,11 +53,19 @@ function youtubeStrongKey(creatorId: string, profileUrl: string): string {
   return "";
 }
 
-function tiktokStrongKey(creatorId: string, profileUrl: string): string {
+function tiktokStrongKey(creatorId: string, profileUrl: string, videoUrl = ""): string {
   for (const raw of [creatorId, profileUrl]) {
     const url = parseUrl(raw);
     const first = url?.pathname.split("/").filter(Boolean)[0] || "";
     if (first.startsWith("@") && first.length > 1) return `tiktok:${decodeURIComponent(first).toLowerCase()}`;
+  }
+  // TikTok's oEmbed may return no author_url: the public video link itself names the account
+  // (https://www.tiktok.com/@handle/video/{id}).
+  const video = parseUrl(videoUrl);
+  const host = String(video?.hostname || "").toLowerCase().replace(/^(www|m)\./, "");
+  const parts = video?.pathname.split("/").filter(Boolean) || [];
+  if (host === "tiktok.com" && parts[1] === "video" && parts[0]?.startsWith("@") && parts[0].length > 1) {
+    return `tiktok:${decodeURIComponent(parts[0]).toLowerCase()}`;
   }
   return "";
 }
@@ -86,7 +94,7 @@ export function videoAccountIdentity(item: any): VideoAccountIdentity {
     provider === "youtube"
       ? youtubeStrongKey(creatorId, profileUrl)
       : provider === "tiktok"
-        ? tiktokStrongKey(creatorId, profileUrl)
+        ? tiktokStrongKey(creatorId, profileUrl, String(item?.videoUrl || item?.url || "").trim())
         : provider === "facebook"
           ? facebookStrongKey(creatorId, profileUrl)
           : "";
@@ -103,4 +111,21 @@ export function videoAccountPlatformLabel(provider: string): string {
   if (provider === "tiktok") return "TikTok";
   if (provider === "facebook") return "Facebook";
   return "Video";
+}
+
+/**
+ * Church Video Links (added by a church Pastor / Trusted Host from More → Media → Video Links):
+ * the church is the face of the post, so its avatar / name open the Church Overview, not a Video
+ * Account. Mirrors isChurchVideoLinkItem in app/api/_lib/churchVideoLinks.ts.
+ */
+export function isChurchOwnedVideoLink(item: any): boolean {
+  if (String(item?.source || "").trim().toLowerCase() !== "system-admin-video-link") return false;
+  if (String(item?.linkOwnerType || "").trim().toLowerCase() !== "church") return false;
+  const churchId = String(item?.churchId || "").trim();
+  return /^[A-Za-z0-9_.-]{1,80}$/.test(churchId) && churchId !== "system-admin-global";
+}
+
+/** A video link that belongs to an external YouTube / TikTok / Facebook account (not a church). */
+export function isExternalVideoAccountLink(item: any): boolean {
+  return String(item?.source || "").trim().toLowerCase() === "system-admin-video-link" && !isChurchOwnedVideoLink(item);
 }

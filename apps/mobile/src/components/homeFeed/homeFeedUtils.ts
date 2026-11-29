@@ -77,6 +77,7 @@ import {
 import { shouldRebuildHomeFeedDisplayOrder } from "@/src/lib/homeFeedRefreshReason";
 import { resolveHomeFeedVideoDisplayType } from "@/src/lib/homeFeedVideoDisplayType";
 import { facebookPagePictureUri } from "@/src/lib/facebookVideoLink";
+import { isExternalVideoAccountLink } from "@/src/lib/videoAccountKey";
 
 export {
   homeFeedMediaUrl,
@@ -1899,7 +1900,8 @@ export function resolveHomeFeedDisplayAvatar(item: any): HomeFeedDisplayAvatar {
   const initial = String(resolveChurchName(item) || "K").trim().charAt(0).toUpperCase() || "K";
   const churchMediaFirst = churchRoomPost || isHomeFeedChurchMediaPost(item);
   const cacheBustAt = homeFeedAvatarCacheBustAt(item);
-  const isExternalVideoAccount = String(item?.source || "").trim().toLowerCase() === "system-admin-video-link";
+  // Church Video Links show their church (picture, name) like other church posts.
+  const isExternalVideoAccount = isExternalVideoAccountLink(item);
   const sources = isExternalVideoAccount
     ? [
         // The creator's own picture only (actorAvatarUri is saved as a copy of it). Never the
@@ -1933,7 +1935,7 @@ export function resolveHomeFeedDisplayAvatar(item: any): HomeFeedDisplayAvatar {
 export function resolveHomeFeedAvatarCacheKey(item: any): string {
   const churchRoomPost = isChurchRoomMemberFeedPost(item);
   const authorUserId = String(item?.createdBy || item?.authorUserId || "").trim();
-  if (String(item?.source || "").trim().toLowerCase() === "system-admin-video-link") {
+  if (isExternalVideoAccountLink(item)) {
     const creatorKey = String(item?.creatorId || item?.creatorProfileUrl || item?.creatorName || "").trim();
     if (creatorKey) return `external-video-account:${creatorKey.toLowerCase()}`;
   }
@@ -1963,7 +1965,7 @@ export function resolveHomeFeedAvatarCacheContext(item: any): HomeFeedAvatarCach
   const remoteUris = [display.uri, display.backupUri].filter(Boolean);
   // External video accounts (YouTube/TikTok/Facebook links) all share the system admin church id.
   // Without the creator's own picture, show the initial instead of any cached picture.
-  if (remoteUris.length === 0 && String(item?.source || "").trim().toLowerCase() === "system-admin-video-link") {
+  if (remoteUris.length === 0 && isExternalVideoAccountLink(item)) {
     return { ...display, cacheKey: "", remoteUris, avatarUpdatedAt: homeFeedAvatarCacheBustAt(item) };
   }
   const cacheKey =
