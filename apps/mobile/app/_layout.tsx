@@ -18,6 +18,7 @@ import JujujuAnimatedSplash, { SPLASH_BG } from "@/src/components/JujujuAnimated
 import { HomeFeedVideoPrimer } from "@/src/components/homeFeed/HomeFeedVideoPrimer";
 import { isHomeFeedInlineVideoAutoplayEnabled } from "@/src/lib/homeFeedVideoMode";
 import { SafetyAccountEnforcementGate } from "@/src/components/SafetyAccountEnforcementGate";
+import { AppVersionGate } from "@/src/components/AppVersionGate";
 import { CINZEL_SEMIBOLD_FAMILY } from "@/src/lib/cinzelFont";
 import { SokoStripeProvider } from "@/src/lib/payments/SokoStripeProvider";
 import { HOME_FEED_BG } from "@/src/components/homeFeed/theme";
@@ -68,6 +69,8 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: SPLASH_BG }}>
       {!splashFinished ? <JujujuAnimatedSplash onFinished={onSplashFinished} /> : null}
+      {/* App Version Control: when an update is required, nothing below is mounted (before login too). */}
+      <AppVersionGate>
       <KristoSessionProvider>
         <SokoStripeProvider>
           {Platform.OS === "android" ? (
@@ -80,6 +83,7 @@ export default function RootLayout() {
           <SafetyAccountEnforcementGate />
         </SokoStripeProvider>
       </KristoSessionProvider>
+      </AppVersionGate>
       {/* Hidden primer — inline TikTok-style autoplay only. */}
       {isHomeFeedInlineVideoAutoplayEnabled() ? <HomeFeedVideoPrimer /> : null}
     </GestureHandlerRootView>
