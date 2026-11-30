@@ -18,6 +18,8 @@ import {
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Reanimated, { LinearTransition, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
+import { BibleTestimonyCard } from "@/src/components/bible/BibleTestimonyCard";
+import { bibleCardFromFeedItem } from "@/src/lib/bible/bibleCardStyles";
 import { FeedChurchBrandRow } from "@/src/components/homeFeed/FeedChurchBrandRow";
 import { formatFeedTimestamp, resolvePostBody, resolvePostImageUris } from "@/src/components/homeFeed/homeFeedUtils";
 import {
@@ -99,6 +101,9 @@ export function ChurchRoomFeedPage({
   const theme = KIND_THEME[kind];
   const images = resolvePostImageUris(item, 10);
   const layout = churchRoomVerticalLayout(images);
+  const bibleCard = layout === "text" ? bibleCardFromFeedItem(item) : null;
+  // Bible posts carry a small, quiet "BIBLE" label instead of the TESTIMONY badge.
+  const badge = bibleCard ? { label: "BIBLE", color: "#D9B35F" } : { label: accent.label, color: accent.color };
   const title = String(item?.title || "").trim();
   const rawBody = resolvePostBody(item);
   const body = rawBody && rawBody !== title ? rawBody : "";
@@ -228,6 +233,18 @@ export function ChurchRoomFeedPage({
             </Animated.View>
           ) : null}
         </>
+      ) : bibleCard ? (
+        // Bible testimony (origin "bible"): the shared Bible card (folded by default; Read more expands
+        // inside the card and scrolls there — the page's swipe handling is the same as for text posts).
+        <BibleTestimonyCard
+          card={bibleCard}
+          size="page"
+          style={StyleSheet.absoluteFill}
+          maxExpandedHeight={Math.round(height * 0.5)}
+          onInnerScrollTouch={() => {
+            innerScrollTouchRef.current = true;
+          }}
+        />
       ) : (
         <LinearGradient
           colors={theme.textGradient}
@@ -269,9 +286,9 @@ export function ChurchRoomFeedPage({
       <Animated.View style={[StyleSheet.absoluteFill, { opacity: uiOpacity }]} pointerEvents={zoomed ? "none" : "box-none"}>
       {/* Kind badge, small and refined (top left: no TikTok header on Kristo pages). */}
       <View
-        style={[s.kindBadge, { borderColor: accent.color + "40", shadowColor: accent.color }]}
+        style={[s.kindBadge, { borderColor: badge.color + "40", shadowColor: badge.color }, bibleCard ? s.kindBadgeQuiet : null]}
         pointerEvents="none"
-        accessibilityLabel={accent.label.toLowerCase()}
+        accessibilityLabel={badge.label.toLowerCase()}
       >
         {/* Dark glass with a faint light along the top edge. */}
         <LinearGradient
@@ -279,8 +296,8 @@ export function ChurchRoomFeedPage({
           style={[StyleSheet.absoluteFill, s.kindGlass]}
           pointerEvents="none"
         />
-        <View style={[s.kindMark, { backgroundColor: accent.color }]} />
-        <Text style={[s.kindText, { color: accent.color }]}>{accent.label}</Text>
+        <View style={[s.kindMark, { backgroundColor: badge.color }]} />
+        <Text style={[s.kindText, { color: badge.color }, bibleCard ? s.kindTextQuiet : null]}>{badge.label}</Text>
       </View>
 
       <LinearGradient
@@ -773,6 +790,8 @@ const s = StyleSheet.create({
   measure: { position: "absolute", left: 0, right: 0, opacity: 0 },
   readMore: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", marginTop: 12, paddingVertical: 4 },
   readMoreText: { fontSize: 14, fontWeight: "800", letterSpacing: 0.3 },
+  kindBadgeQuiet: { opacity: 0.85 },
+  kindTextQuiet: { fontSize: 10, letterSpacing: 1.6 },
   kindBadge: {
     position: "absolute",
     top: 16,

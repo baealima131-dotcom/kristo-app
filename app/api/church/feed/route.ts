@@ -1393,8 +1393,16 @@ function scanFeedItemForRepairImageUri(item: any, avatarFields: unknown[]): stri
   return "";
 }
 
+/** Bible posts (payload origin "bible"): their only photo is the card background, never post media. */
+function isBibleOriginFeedItem(item: any): boolean {
+  if (!item || typeof item !== "object") return false;
+  return String(item.origin || item.payload?.origin || "") === "bible";
+}
+
 function resolveFeedPostImageFields(item: any) {
   if (isVideoFeedPostItem(item)) return { repaired: false as const };
+  // Never "repair" a Bible post into a photo post from its biblePassage.style.background.imageUrl.
+  if (isBibleOriginFeedItem(item)) return { repaired: false as const };
 
   const avatarFields = feedPostImageAvatarFields(item);
   const explicitCandidates = collectExplicitFeedPostImageCandidates(item);
@@ -1532,6 +1540,7 @@ function logFeedPostImageFieldsDiag(item: any) {
 }
 
 function applyFeedPostImageEnrichment(item: any) {
+  if (isBibleOriginFeedItem(item)) return { patch: {} as Record<string, unknown>, repaired: false as const };
   const postId = String(item?.id || "").trim();
   const isVideoItem = isVideoFeedPostItem(item);
   const resolved = resolveFeedPostImageFields(item);
@@ -5258,12 +5267,47 @@ const ministryId = resolveScheduleMinistryId(null, body);
     }
   }
 
+  // Bible → "Post as Testimony": verified verse text, daily limit (only these posts are counted).
+  // A passage (1–12 verses of one chapter, with a card style) gets its title and text rebuilt from the
+  // database; the older single-verse form (bibleVerse) is still accepted.
+  let bibleVerseRef: import("@/app/api/_lib/bible/bibleTestimony").BibleVerseRef | null = null;
+  let biblePassage: import("@/app/api/_lib/bible/bibleTestimony").BiblePassage | null = null;
+  let biblePassageText: { title: string; text: string } | null = null;
+  if (body?.biblePassage) {
+    const { checkBiblePassageTestimony } = await import("@/app/api/_lib/bible/bibleTestimony");
+    const { extractPublicVideoStorageKey } = await import("@/app/api/_lib/media/objectStorage");
+    const check = await checkBiblePassageTestimony({
+      input: body.biblePassage,
+      source: String(source || ""),
+      userId: viewerUserId,
+      isOwnMedia: (url) => Boolean(extractPublicVideoStorageKey(url)),
+    });
+    if (!check.ok) {
+      console.log("KRISTO_BIBLE_TESTIMONY_REJECTED", { userId: viewerUserId, code: check.code });
+      return NextResponse.json({ ok: false, error: check.error, code: check.code }, { status: check.status });
+    }
+    biblePassage = check.passage;
+    biblePassageText = { title: check.title, text: check.text };
+  } else if (body?.bibleVerse) {
+    const { checkBibleTestimony } = await import("@/app/api/_lib/bible/bibleTestimony");
+    const check = await checkBibleTestimony({ input: body.bibleVerse, text: String(text || ""), source: String(source || ""), userId: viewerUserId });
+    if (!check.ok) {
+      console.log("KRISTO_BIBLE_TESTIMONY_REJECTED", { userId: viewerUserId, code: check.code });
+      return NextResponse.json({ ok: false, error: check.error, code: check.code }, { status: check.status });
+    }
+    bibleVerseRef = check.verse;
+  }
+
   const item: ChurchFeedItem = {
     id: makeId("feed"),
     churchId,
     type,
     title,
     text,
+    ...(bibleVerseRef ? { origin: "bible", bibleVerse: bibleVerseRef } : {}),
+    ...(biblePassage && biblePassageText
+      ? { origin: "bible", biblePassage, title: biblePassageText.title, text: biblePassageText.text }
+      : {}),
     videoUrl,
     mediaUri: resolvedCreateImageUri || sanitizedMedia.mediaUri,
     source,

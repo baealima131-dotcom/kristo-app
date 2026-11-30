@@ -5,6 +5,7 @@ import * as ImageManipulator from "expo-image-manipulator";
 import {
   ActivityIndicator,
   Pressable,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -28,7 +29,28 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { getSessionSync } from "@/src/lib/kristoSession";
+import { userHasActiveChurchMembership } from "@/src/lib/homeFeedComments";
 import { apiPost } from "@/src/lib/kristoApi";
+import { noteBibleTestimonyPosted } from "@/src/lib/bible/bibleStore";
+import { fetchBibleChapter, type BibleVerse } from "@/src/lib/bible/bibleApi";
+import { BibleTestimonyCard } from "@/src/components/bible/BibleTestimonyCard";
+import {
+  BIBLE_CARD_BACKGROUND_PRESETS,
+  BIBLE_CARD_BACKGROUNDS,
+  BIBLE_CARD_TEXT_STYLES,
+  BIBLE_CARD_TEXT_STYLE_LABELS,
+  BIBLE_PASSAGE_MAX_VERSES,
+  bibleCardFont,
+  formatPassageReference,
+  overlayForBrightness,
+  splitBibleReference,
+  bibleCardLanguage,
+  type BibleCardBackgroundPreset,
+  type BibleCardPassage,
+  type BibleCardTextStyle,
+} from "@/src/lib/bible/bibleCardStyles";
+import { measureImageBrightness } from "@/src/lib/photoFocusAnalyzer";
+import { CINZEL_SEMIBOLD_FAMILY } from "@/src/lib/cinzelFont";
 import { buildKristoRequestHeaders } from "@/src/lib/kristoHeaders";
 import {
   CHURCH_ROOM_FEED_IMAGE_TOO_LARGE_MESSAGE,
@@ -779,6 +801,17 @@ function CreateAnnouncement() {
   const params = useLocalSearchParams();
   const kindParam = String((params as any)?.kind || "announcement");
   const kind = (["announcement","post","testimony","counsel"].includes(kindParam) ? kindParam : "announcement") as "announcement" | "post" | "testimony" | "counsel";
+  // Bible post ("Create Bible Post"): the Bible text is read-only (never edited), no photos.
+  const bibleMode = kind === "testimony" && String((params as any)?.source || "") === "bible";
+  const bibleVerse = bibleMode
+    ? {
+        translationId: String((params as any)?.translationId || ""),
+        book: String((params as any)?.book || ""),
+        chapter: Number((params as any)?.chapter) || 0,
+        verse: Number((params as any)?.verse) || 0,
+      }
+    : null;
+  const bibleAbbreviation = bibleMode ? String((params as any)?.abbreviation || "") : "";
 
   const accent = kind === "testimony" ? BLUE : GOLD;
   const accentSoft = kind === "testimony" ? "rgba(0,145,255,0.12)" : "rgba(217,179,95,0.12)";
@@ -788,8 +821,109 @@ function CreateAnnouncement() {
   // Post destination: home (Global Feed) vs church (Church Feed)
   const [postTarget, setPostTarget] = useState<"home" | "church">("home");
 
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
+  const [title, setTitle] = useState(() => (bibleMode ? String((params as any)?.title || "") : ""));
+  const [body, setBody] = useState(() => (bibleMode ? String((params as any)?.verseText || "") : ""));
+  // Bible passage (same book + chapter, 1–12 verses), card style and live preview.
+  const bibleStartVerse = bibleVerse?.verse || 0;
+  const bibleKey = bibleVerse ? `${bibleVerse.translationId}:${bibleVerse.book}:${bibleVerse.chapter}:${bibleStartVerse}` : "";
+  const [bibleChapterVerses, setBibleChapterVerses] = useState<BibleVerse[]>([]);
+  const [bibleBookName, setBibleBookName] = useState("");
+  const [bibleSelected, setBibleSelected] = useState<number[]>(() => (bibleStartVerse ? [bibleStartVerse] : []));
+  const [bibleSheetOpen, setBibleSheetOpen] = useState(false);
+  const [bibleSheetNote, setBibleSheetNote] = useState("");
+  const [bibleTextStyle, setBibleTextStyle] = useState<BibleCardTextStyle>("classic");
+  const [biblePreset, setBiblePreset] = useState<BibleCardBackgroundPreset>("midnight");
+  const [bibleBgImage, setBibleBgImage] = useState<{ uri: string; overlay: number } | null>(null);
+
+  // The same composer screen can be reused with new params: a Bible prefill starts a fresh passage,
+  // and leaving Bible mode clears it (never carried into a normal composer); old errors go.
+  const wasBibleModeRef = useRef(bibleMode);
+  const composerScrollRef = useRef<ScrollView>(null);
+  const composerScrollYRef = useRef(0);
+  const previewYRef = useRef(0);
+  useEffect(() => {
+    if (bibleMode) {
+      setBibleSelected(bibleStartVerse ? [bibleStartVerse] : []);
+      setBibleSheetNote("");
+      setErr(null);
+    } else if (wasBibleModeRef.current) {
+      setTitle("");
+      setBody("");
+      setBibleBgImage(null);
+      setErr(null);
+    }
+    wasBibleModeRef.current = bibleMode;
+  }, [bibleMode, bibleKey]);
+
+  // Bible posts are for church members only (same membership truth as Testimony publishing; the
+  // server refuses them too). Opened without a church, e.g. by a direct link: leave immediately.
+  const bibleBlocked = bibleMode && !userHasActiveChurchMembership(getSessionSync());
+  useEffect(() => {
+    if (!bibleBlocked) return;
+    if (router.canGoBack()) router.back();
+    else router.replace("/more/bible" as any);
+  }, [bibleBlocked, router]);
+
+  useEffect(() => {
+    if (!bibleMode || !bibleVerse?.translationId || !bibleVerse.book || !bibleVerse.chapter) return;
+    let alive = true;
+    void fetchBibleChapter(bibleVerse.translationId, bibleVerse.book, bibleVerse.chapter)
+      .then((data) => {
+        if (!alive) return;
+        setBibleChapterVerses(data.verses);
+        setBibleBookName(data.book.name);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [bibleMode, bibleKey]);
+
+  const bibleItems = useMemo(
+    () => bibleChapterVerses.filter((v) => bibleSelected.includes(v.verse)).sort((a, b) => a.verse - b.verse),
+    [bibleChapterVerses, bibleSelected]
+  );
+  const bibleReference =
+    bibleItems.length && bibleBookName && bibleVerse
+      ? formatPassageReference(bibleBookName, bibleVerse.chapter, bibleItems)
+      : String((params as any)?.title || "");
+  const bibleCard: BibleCardPassage | null = bibleMode
+    ? {
+        reference: bibleReference,
+        bookName: bibleBookName || splitBibleReference(bibleReference).bookName,
+        chapter: bibleVerse?.chapter || 0,
+        language: bibleCardLanguage(bibleVerse?.translationId),
+        abbreviation: bibleAbbreviation,
+        passage: bibleItems.length
+          ? bibleItems.map((v) => ({ verse: v.verse, label: v.label, text: v.text }))
+          : [{ verse: bibleStartVerse, label: String(bibleStartVerse), text: String((params as any)?.verseText || "") }],
+        style: {
+          text: bibleTextStyle,
+          background: bibleBgImage
+            ? { type: "image", imageUrl: bibleBgImage.uri, overlay: bibleBgImage.overlay }
+            : { type: "color", preset: biblePreset },
+        },
+      }
+    : null;
+
+  // Title = the reference; text = the selected verses (the server rebuilds both from the Bible anyway).
+  useEffect(() => {
+    if (!bibleMode || !bibleCard) return;
+    setTitle(bibleCard.reference);
+    setBody(bibleCard.passage.map((v) => v.text).join(" "));
+  }, [bibleMode, bibleReference, bibleItems.length]);
+
+  const toggleBibleVerse = (verse: number) => {
+    setBibleSheetNote("");
+    setBibleSelected((prev) => {
+      if (prev.includes(verse)) return prev.length > 1 ? prev.filter((v) => v !== verse) : prev;
+      if (prev.length >= BIBLE_PASSAGE_MAX_VERSES) {
+        setBibleSheetNote(`You can add up to ${BIBLE_PASSAGE_MAX_VERSES} verses.`);
+        return prev;
+      }
+      return [...prev, verse].sort((a, b) => a - b);
+    });
+  };
 
   const [images, setImages] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -983,6 +1117,26 @@ function CreateAnnouncement() {
     setErr(photoPermissionDeniedMessage(kind));
     setPhotoPermissionModalOpen(true);
     return false;
+  }
+
+  /** Bible card background: one photo; its brightness sets the overlay strength (always on). */
+  async function pickBibleBackground() {
+    try {
+      const allowed = await ensurePhotoPermission();
+      if (!allowed) return;
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ((ImagePicker as any).MediaType?.Images ?? (ImagePicker as any).MediaTypeOptions?.Images),
+        allowsMultipleSelection: false,
+        quality: 0.9,
+      });
+      if ((res as any).canceled) return;
+      const uri = String((res as any).assets?.[0]?.uri || "");
+      if (!uri) return;
+      const brightness = await measureImageBrightness(uri);
+      setBibleBgImage({ uri, overlay: overlayForBrightness(brightness) });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Failed to pick an image");
+    }
   }
 
   async function pickImages() {
@@ -1265,6 +1419,28 @@ function CreateAnnouncement() {
         pct: PUBLISH_PROGRESS_PUBLISH,
       }));
 
+      // Bible passage: optional background photo uploaded like any composer image, then the passage
+      // (verse numbers + style only — the server rebuilds the Bible text itself).
+      let biblePassagePayload: any = null;
+      if (bibleMode && bibleVerse) {
+        let background: any = { type: "color", preset: biblePreset };
+        if (bibleBgImage) {
+          const uploaded = await uploadAllChurchRoomFeedImages([bibleBgImage.uri]);
+          if (!uploaded || !uploaded[0]) {
+            setErr("Background image upload failed. Please try again.");
+            return;
+          }
+          background = { type: "image", imageUrl: uploaded[0], overlay: bibleBgImage.overlay };
+        }
+        biblePassagePayload = {
+          translationId: bibleVerse.translationId,
+          book: bibleVerse.book,
+          chapter: bibleVerse.chapter,
+          verses: [...bibleSelected].sort((a, b) => a - b),
+          style: { text: bibleTextStyle, background },
+        };
+      }
+
       const feedRes: any = await apiPost(
         "/api/church/feed",
         {
@@ -1274,6 +1450,7 @@ function CreateAnnouncement() {
           text: b0,
           body: b0,
           ...imagePayload,
+          ...(biblePassagePayload ? { biblePassage: biblePassagePayload } : {}),
           postType: kind,
           kind,
           source: kind,
@@ -1300,7 +1477,8 @@ function CreateAnnouncement() {
       );
 
       if (feedRes?.ok === false || Number(feedRes?.status || 0) >= 400) {
-        setErr("Failed to publish post. Please try again.");
+        // Bible testimony: the server's reason (daily limit, verse changed …) is shown as is.
+        setErr(bibleMode && feedRes?.error ? String(feedRes.error) : "Failed to publish post. Please try again.");
         return;
       }
 
@@ -1311,6 +1489,12 @@ function CreateAnnouncement() {
         totalImages: images.length,
       });
 
+      if (bibleMode) {
+        // Back to the Bible reader on the same verse.
+        noteBibleTestimonyPosted();
+        router.back();
+        return;
+      }
       router.replace("/(tabs)");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Failed to create";
@@ -1321,6 +1505,8 @@ function CreateAnnouncement() {
     }
   }
 
+  if (bibleBlocked) return <View style={{ flex: 1, backgroundColor: "#0B0F17" }} />;
+
   return (
     <View style={[s.screen, { paddingTop: insets.top + 10 }]}>
       <View style={s.header}>
@@ -1328,7 +1514,7 @@ function CreateAnnouncement() {
           <Ionicons name="chevron-back" size={20} color={TEXT} />
         </Pressable>
         <Text style={[t.title, { color: kind === "testimony" ? "rgba(235,245,255,0.98)" : "white" }]}>
-  Create {kind === "testimony" ? "Testimony" : kind === "counsel" ? "Counsel" : kind === "post" ? "Post" : "Announcement"}
+  {bibleMode ? "Create Bible Post" : `Create ${kind === "testimony" ? "Testimony" : kind === "counsel" ? "Counsel" : kind === "post" ? "Post" : "Announcement"}`}
 </Text>
       </View>
 
@@ -1354,6 +1540,11 @@ function CreateAnnouncement() {
       </View>
 
       <ScrollView
+        ref={composerScrollRef}
+        onScroll={(e) => {
+          composerScrollYRef.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={32}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
@@ -1363,21 +1554,91 @@ function CreateAnnouncement() {
           paddingBottom: Math.max(insets.bottom + 24, 48),
         }}
       >
+        {bibleMode && bibleCard ? (
+          <View
+            style={{ gap: 8 }}
+            onLayout={(e) => {
+              previewYRef.current = e.nativeEvent.layout.y;
+            }}
+          >
+            <Text style={t.label}>Preview</Text>
+            <BibleTestimonyCard
+              card={bibleCard}
+              size="preview"
+              onToggle={(expanded) => {
+                // Read less: the card shrinks above the current position — bring its top back into
+                // view instead of leaving the reader somewhere further down the form.
+                if (expanded) return;
+                const top = Math.max(0, previewYRef.current - 8);
+                if (composerScrollYRef.current > top) composerScrollRef.current?.scrollTo({ y: top, animated: true });
+              }}
+            />
+          </View>
+        ) : null}
+
+        {/* Bible mode: no Title card — the reference is on the preview and the server builds the title. */}
+        {bibleMode ? null : (
         <View style={[s.card, { borderColor: accentBorder, shadowColor: accent }]} >
           <Text style={t.label}>Title</Text>
           <View style={{ height: 1, backgroundColor: "rgba(255,255,255,0.035)", marginTop: 8, marginBottom: 8 }} />
 <TextInput
             value={title}
             onChangeText={setTitle}
+            editable={!bibleMode}
             placeholder={kind === "testimony" ? "Example: My Testimony" : kind === "counsel" ? "Example: Need Counsel" : kind === "post" ? "Example: Update" : "Example: Sunday Service"}
             placeholderTextColor="rgba(255,255,255,0.28)"
             style={s.input}
           />
         </View>
+        )}
 
         <View style={[s.card, { borderColor: accentBorder, shadowColor: accent }]} >
-          <Text style={t.label}>{kind === "testimony" ? "Testimony" : kind === "counsel" ? "Details" : "Message"}</Text>
+          <Text style={t.label}>{bibleMode ? "Passage" : kind === "testimony" ? "Testimony" : kind === "counsel" ? "Details" : "Message"}</Text>
           <View style={{ height: 1, backgroundColor: "rgba(255,255,255,0.035)", marginTop: 8, marginBottom: 8 }} />
+{bibleMode && bibleCard ? (
+            // Compact controls only: the verses themselves are shown once, on the preview above.
+            <View>
+              <Text style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "800" }} numberOfLines={2}>
+                {bibleCard.reference}
+              </Text>
+              <Text style={[t.imgHint, { marginTop: 3 }]}>
+                {bibleSelected.length === 1 ? "1 verse selected" : `${bibleSelected.length} verses selected`}
+                {bibleSelected.length >= BIBLE_PASSAGE_MAX_VERSES ? ` · limit ${BIBLE_PASSAGE_MAX_VERSES}` : ""}
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 12, gap: 10 }}>
+                <Pressable
+                  onPress={() => setBibleSheetOpen(true)}
+                  disabled={bibleSelected.length >= BIBLE_PASSAGE_MAX_VERSES || !bibleChapterVerses.length}
+                  style={({ pressed }) => [
+                    s.imgBtn,
+                    { borderColor: accentBorder, backgroundColor: accentSoft },
+                    bibleSelected.length >= BIBLE_PASSAGE_MAX_VERSES || !bibleChapterVerses.length ? { opacity: 0.45 } : null,
+                    pressed ? { opacity: 0.85 } : null,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add verse"
+                >
+                  <Ionicons name="add" size={16} color={accent} />
+                  <Text style={[t.imgBtnText, { color: accent }]}>Add Verse</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setBibleSheetOpen(true)}
+                  disabled={!bibleChapterVerses.length}
+                  style={({ pressed }) => [
+                    s.imgBtn,
+                    { borderColor: "rgba(255,255,255,0.14)", backgroundColor: "rgba(255,255,255,0.04)" },
+                    !bibleChapterVerses.length ? { opacity: 0.45 } : null,
+                    pressed ? { opacity: 0.85 } : null,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Edit selection"
+                >
+                  <Ionicons name="create-outline" size={16} color="rgba(255,255,255,0.8)" />
+                  <Text style={[t.imgBtnText, { color: "rgba(255,255,255,0.85)" }]}>Edit Selection</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : (
 <TextInput
             value={body}
             onChangeText={setBody}
@@ -1386,12 +1647,111 @@ function CreateAnnouncement() {
             style={[s.input, { height: 120, textAlignVertical: "top" }]}
             multiline
           />
+          )}
         </View>
 
         {err ? <Text style={t.err}>{err}</Text> : null}
 
         
-        {/* Add Images */}
+        {bibleMode ? (
+          <>
+            {/* Background: preset colours or one photo (always-on overlay, stronger for bright photos). */}
+            <View style={[s.card, { borderColor: accentBorder, shadowColor: accent }]}>
+              <Text style={t.label}>Background</Text>
+              <View style={{ height: 1, backgroundColor: "rgba(255,255,255,0.035)", marginTop: 8, marginBottom: 10 }} />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                {BIBLE_CARD_BACKGROUND_PRESETS.map((key) => {
+                  const selected = !bibleBgImage && biblePreset === key;
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => {
+                        setBibleBgImage(null);
+                        setBiblePreset(key);
+                      }}
+                      style={{ alignItems: "center", width: 64, gap: 4 }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`Background ${BIBLE_CARD_BACKGROUNDS[key].label}`}
+                    >
+                      <View
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 22,
+                          overflow: "hidden",
+                          borderWidth: selected ? 2 : 1,
+                          borderColor: selected ? "#F3D98B" : "rgba(255,255,255,0.18)",
+                        }}
+                      >
+                        <View style={{ flex: 1, backgroundColor: BIBLE_CARD_BACKGROUNDS[key].colors[0] }} />
+                        <View style={{ flex: 1, backgroundColor: BIBLE_CARD_BACKGROUNDS[key].colors[2] }} />
+                      </View>
+                      <Text style={[t.imgHint, { fontSize: 10, textAlign: "center" }]} numberOfLines={1}>
+                        {BIBLE_CARD_BACKGROUNDS[key].label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12 }}>
+                <Pressable
+                  onPress={() => void pickBibleBackground()}
+                  style={({ pressed }) => [s.imgBtn, { borderColor: accentBorder, backgroundColor: accentSoft }, pressed ? { opacity: 0.85 } : null]}
+                  accessibilityRole="button"
+                  accessibilityLabel={bibleBgImage ? "Change background image" : "Add background image"}
+                >
+                  <Ionicons name="image" size={16} color={accent} />
+                  <Text style={[t.imgBtnText, { color: accent }]}>{bibleBgImage ? "Change Image" : "Add Image"}</Text>
+                </Pressable>
+                {bibleBgImage ? (
+                  <Pressable onPress={() => setBibleBgImage(null)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Remove background image">
+                    <Text style={[t.imgHint, { color: accent }]}>Remove image</Text>
+                  </Pressable>
+                ) : (
+                  <Text style={[t.imgHint, { flex: 1 }]}>Optional · one photo</Text>
+                )}
+              </View>
+            </View>
+
+            {/* Text style: presentation of this Bible card only (not the reader). */}
+            <View style={[s.card, { borderColor: accentBorder, shadowColor: accent }]}>
+              <Text style={t.label}>Text Style</Text>
+              <View style={{ height: 1, backgroundColor: "rgba(255,255,255,0.035)", marginTop: 8, marginBottom: 10 }} />
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                {BIBLE_CARD_TEXT_STYLES.map((key) => {
+                  const selected = bibleTextStyle === key;
+                  const font = bibleCardFont(key, Platform.OS, CINZEL_SEMIBOLD_FAMILY);
+                  return (
+                    <Pressable
+                      key={key}
+                      onPress={() => setBibleTextStyle(key)}
+                      style={{
+                        minWidth: 92,
+                        paddingVertical: 8,
+                        paddingHorizontal: 12,
+                        borderRadius: 12,
+                        alignItems: "center",
+                        borderWidth: 1,
+                        borderColor: selected ? "#F3D98B" : "rgba(255,255,255,0.14)",
+                        backgroundColor: selected ? "rgba(243,217,139,0.12)" : "rgba(255,255,255,0.04)",
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`Text style ${BIBLE_CARD_TEXT_STYLE_LABELS[key]}`}
+                    >
+                      <Text style={[{ color: "#FFFFFF", fontSize: 18 }, font]}>Aa</Text>
+                      <Text style={[t.imgHint, { fontSize: 11, marginTop: 2 }]}>{BIBLE_CARD_TEXT_STYLE_LABELS[key]}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </>
+        ) : null}
+
+        {/* Add Images (not for a Bible verse testimony: text only) */}
+        {bibleMode ? null : (
         <View style={[s.card, { borderColor: accentBorder, shadowColor: accent }]} >
           <View style={s.imgRow}>
             <View style={{ flex: 1 }}>
@@ -1423,6 +1783,7 @@ function CreateAnnouncement() {
           )}
 
         </View>
+        )}
       </ScrollView>
 
       <View style={[s.bottomDock, { paddingBottom: Math.max(insets.bottom + 10, 18) }]}>
@@ -1451,6 +1812,67 @@ function CreateAnnouncement() {
           <Text style={t.btnText}>{publishButtonLabel}</Text>
         </Pressable>
       </View>
+
+      {bibleMode ? (
+        <Modal visible={bibleSheetOpen} transparent animationType="slide" onRequestClose={() => setBibleSheetOpen(false)}>
+          <Pressable style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.5)" }} onPress={() => setBibleSheetOpen(false)}>
+            <Pressable
+              onPress={(e) => e.stopPropagation()}
+              style={{
+                maxHeight: "78%",
+                backgroundColor: "#0A0F1C",
+                borderTopLeftRadius: 22,
+                borderTopRightRadius: 22,
+                borderTopWidth: 1,
+                borderColor: "rgba(217,179,95,0.24)",
+                paddingHorizontal: 16,
+                paddingTop: 10,
+                paddingBottom: Math.max(insets.bottom, 14) + 8,
+              }}
+            >
+              <View style={{ alignSelf: "center", width: 36, height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.18)", marginBottom: 10 }} />
+              <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 6 }}>
+                <Text style={{ flex: 1, color: "#FFFFFF", fontSize: 16, fontWeight: "800" }}>
+                  {bibleBookName ? `${bibleBookName} ${bibleVerse?.chapter}` : "Add verses"}
+                </Text>
+                <Text style={[t.imgHint, { color: accent }]}>
+                  {bibleSelected.length} / {BIBLE_PASSAGE_MAX_VERSES}
+                </Text>
+              </View>
+              {bibleSheetNote ? <Text style={[t.err, { marginBottom: 6 }]}>{bibleSheetNote}</Text> : null}
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {bibleChapterVerses.map((v) => {
+                  const selected = bibleSelected.includes(v.verse);
+                  const atLimit = !selected && bibleSelected.length >= BIBLE_PASSAGE_MAX_VERSES;
+                  return (
+                    <Pressable
+                      key={v.verse}
+                      onPress={() => toggleBibleVerse(v.verse)}
+                      style={{ flexDirection: "row", gap: 10, paddingVertical: 10, opacity: atLimit ? 0.4 : 1, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(255,255,255,0.08)" }}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: selected, disabled: atLimit }}
+                      accessibilityLabel={`Verse ${v.label}`}
+                    >
+                      <Ionicons name={selected ? "checkbox" : "square-outline"} size={20} color={selected ? accent : "rgba(255,255,255,0.45)"} />
+                      <Text style={{ flex: 1, color: "rgba(255,255,255,0.88)", fontSize: 15, lineHeight: 22 }}>
+                        <Text style={{ color: accent, fontWeight: "800", fontSize: 12 }}>{v.label}  </Text>
+                        {v.text}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+              <Pressable
+                onPress={() => setBibleSheetOpen(false)}
+                style={[s.btn, { backgroundColor: accent, marginTop: 12 }]}
+                accessibilityRole="button"
+              >
+                <Text style={t.btnText}>Done</Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
 
       <Modal
         visible={photoPermissionModalOpen}

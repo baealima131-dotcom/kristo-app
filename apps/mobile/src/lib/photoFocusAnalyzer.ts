@@ -98,3 +98,26 @@ export function analyzePhotoFocusFor(uri: string): Promise<PhotoFocus | null> {
   inflight.set(uri, job);
   return job;
 }
+
+/**
+ * Average brightness (0–1) of a photo on the phone (file:// URI), from a 24 px wide copy. Used to make
+ * the Bible card's overlay stronger for brighter background photos. null if it cannot be measured.
+ */
+export async function measureImageBrightness(localUri: string): Promise<number | null> {
+  let tinyUri = "";
+  try {
+    const tiny = await manipulateAsync(localUri, [{ resize: { width: 24 } }], { base64: true, compress: 0.8, format: SaveFormat.JPEG });
+    tinyUri = tiny.uri || "";
+    if (!tiny.base64) return null;
+    const decoded = decodeJpeg(base64ToBytes(tiny.base64), { useTArray: true, formatAsRGBA: true, maxResolutionInMP: 1, maxMemoryUsageInMB: 8 });
+    const d = decoded.data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const pixels = d.length / 4;
+    return pixels ? sum / pixels / 255 : null;
+  } catch {
+    return null;
+  } finally {
+    if (tinyUri) void FileSystem.deleteAsync(tinyUri, { idempotent: true }).catch(() => {});
+  }
+}

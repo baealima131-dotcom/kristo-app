@@ -319,6 +319,7 @@ function resolveChurchRoomMemberAuthorName(item: any) {
 }
 
 export function resolveFeedPostTypeTitle(item: any) {
+  if (isBibleTestimonyPost(item)) return "BIBLE";
   const kind = resolveFeedPostKind(item);
   if (kind === "testimony") return "TESTIMONY";
   if (kind === "announcement") return "ANNOUNCEMENT";
@@ -367,6 +368,12 @@ function collectAttachmentImageUris(attachments: unknown, values: string[]) {
     pushPostImageCandidate(values, att.mediaUrl);
     pushPostImageCandidate(values, att.publicUrl);
   }
+}
+
+/** Posts made from the Bible ("Post as Testimony"): payload origin "bible". */
+export function isBibleTestimonyPost(row: any): boolean {
+  if (!row || typeof row !== "object") return false;
+  return String(row.origin || row.payload?.origin || "") === "bible";
 }
 
 function collectPostImageUriValues(row: any): string[] {
@@ -2144,6 +2151,7 @@ function postImageUriMatchesAvatar(item: any, candidate: string) {
 }
 
 export function resolvePostImageUri(item: any) {
+  if (isBibleTestimonyPost(item) || isBibleTestimonyPost(normalizeHomeFeedApiRow(item))) return "";
   const uris = resolvePostImageUris(item, 1);
   if (uris.length) return uris[0];
 
@@ -2167,6 +2175,9 @@ export function resolvePostImageUris(item: any, maxImages = 5): string[] {
   const row = normalizeHomeFeedApiRow(item);
   const mediaType = String(row?.mediaType || "").trim().toLowerCase();
   if (mediaType === "video") return [];
+  // Bible testimony card: its optional background photo (biblePassage.style.background) is part of
+  // the card, never post media — the post renders as the Bible card, not as a photo post.
+  if (isBibleTestimonyPost(row) || isBibleTestimonyPost(item)) return [];
 
   const seen = new Set<string>();
   const uris: string[] = [];

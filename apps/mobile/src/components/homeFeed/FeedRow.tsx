@@ -1,4 +1,6 @@
 import { HomeFeedViewCount } from "./HomeFeedViewCount";
+import { BibleTestimonyCard } from "@/src/components/bible/BibleTestimonyCard";
+import { bibleCardFromFeedItem } from "@/src/lib/bible/bibleCardStyles";
 import React, { memo, useEffect, useMemo, useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -189,6 +191,8 @@ export const FeedRow = memo(
   const showVideoMedia = Boolean(video && videoUri);
   const willRenderImage = postImageUris.length > 0 && !showVideoMedia;
   const churchRoomTextCard = churchRoomPost && !showVideoMedia && !willRenderImage;
+  // Bible testimony (origin "bible"): the shared Bible card instead of the plain text card.
+  const bibleCard = useMemo(() => (churchRoomTextCard ? bibleCardFromFeedItem(item) : null), [churchRoomTextCard, item]);
   const posterUri = useMemo(
     () => resolvePosterUri(item),
     [postId, posterFieldsKey]
@@ -304,6 +308,8 @@ export const FeedRow = memo(
               ) : undefined
             }
           />
+        ) : bibleCard ? (
+          <BibleTestimonyCard card={bibleCard} size="feed" />
         ) : churchRoomTextCard ? (
           <ChurchRoomTextCard title={postTitle} caption={caption} accent={postAccent} />
         ) : (

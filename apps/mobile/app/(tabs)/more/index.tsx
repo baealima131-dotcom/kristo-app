@@ -160,6 +160,14 @@ const ITEMS: Item[] = [
     href: "/more/tlmc",
   },
   {
+    key: "bible",
+    title: "Bible",
+    sub: "Read • search • save",
+    iconLib: "mci",
+    icon: "book-cross",
+    href: "/more/bible",
+  },
+  {
     key: "ministries",
     title: "Ministries",
     sub: "List • create • members",
@@ -222,6 +230,7 @@ const ITEMS: Item[] = [
 
 const NO_CHURCH_ONBOARDING_ORDER = [
   "tlmc",
+  "bible",
   "church",
   "kristo_guide",
   "uvumbuzi",
