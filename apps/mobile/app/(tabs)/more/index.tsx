@@ -10,6 +10,7 @@ import {
   Animated,
   Easing,
   Platform,
+  Image,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter, useFocusEffect } from "expo-router";
@@ -285,6 +286,10 @@ const TAB_BAR_HEIGHT = 72;
 const SCROLL_EXTRA_CLEARANCE = 88;
 const { width } = Dimensions.get("window");
 const CARD_W = Math.floor((width - PAD * 2 - GAP) / 2);
+// Bible card artwork box (fully inside the card, above the subtitle + Open).
+const BIBLE_ART_TOP = 14;
+const BIBLE_ART_H = CARD_H - BIBLE_ART_TOP - 80;
+const BIBLE_GLOW = Math.round(CARD_W * 1.02);
 
 type CardSurface = {
   base: [string, string, string];
@@ -302,8 +307,49 @@ function getMoreCardToneKey(key: string): string {
   return key;
 }
 
+const MORE_BIBLE_ARTWORK = require("../../../assets/images/more-bible-card.png");
+const MORE_MEDIA_ARTWORK = require("../../../assets/images/more-media-card.png");
+
+/**
+ * Soft glow without extra libraries: concentric circles whose opacity fades outward, so the light has
+ * no hard edge (looks the same on Android and iOS — no reliance on coloured shadows).
+ */
+const SOFT_GLOW_RINGS = Array.from({ length: 14 }, (_, i) => 1 - i * 0.062);
+
+function SoftGlow({ color, size, maxOpacity = 1, style }: { color: string; size: number; maxOpacity?: number; style?: any }) {
+  const rings = SOFT_GLOW_RINGS;
+  return (
+    <View pointerEvents="none" style={[{ position: "absolute", width: size, height: size, alignItems: "center", justifyContent: "center" }, style]}>
+      {rings.map((r) => (
+        <View
+          key={r}
+          style={{
+            position: "absolute",
+            width: size * r,
+            height: size * r,
+            borderRadius: (size * r) / 2,
+            backgroundColor: color,
+            // Many faint rings stack into a smooth falloff (no visible steps).
+            opacity: maxOpacity * 0.06,
+          }}
+        />
+      ))}
+    </View>
+  );
+}
+
 function getCardSurface(key: string): CardSurface {
   const toneKey = getMoreCardToneKey(key);
+  if (toneKey === "bible") {
+    // Bible card: deep purple with a warm gold light (Kristo theme) behind the Bible artwork.
+    return {
+      base: ["rgba(30,16,46,0.98)", "rgba(17,10,28,0.99)", "rgba(9,6,16,0.99)"],
+      tint: ["rgba(217,179,95,0.20)", "rgba(120,72,200,0.10)", "transparent"],
+      sheen: ["rgba(255,255,255,0.14)", "rgba(217,179,95,0.10)", "transparent"],
+      glowColor: "rgba(217,179,95,0.26)",
+      shadowColor: "#D9B35F",
+    };
+  }
   if (toneKey === "tlmc") {
     return {
       base: ["rgba(22,16,52,0.98)", "rgba(12,9,28,0.99)", "rgba(7,6,18,0.99)"],
@@ -828,6 +874,8 @@ export default function MoreScreen() {
 
   const renderCard = (item: Item) => {
     const isTlmc = item.key === "tlmc";
+    const isBibleCard = item.key === "bible";
+    const isMediaCard = item.key === "media";
     const isChurchGate = !hasChurch && item.key === "church";
     const itemTitle = item.title;
     const itemSub =
@@ -1145,10 +1193,7 @@ export default function MoreScreen() {
           end={{ x: 1, y: 0.4 }}
           style={s.goldRimHighlight}
         />
-        <View
-          pointerEvents="none"
-          style={[s.themeGlowOrb, { backgroundColor: surface.glowColor }]}
-        />
+        <SoftGlow color={surface.glowColor} size={190} maxOpacity={1.2} style={s.themeGlowSoft} />
         <LinearGradient
           pointerEvents="none"
           colors={surface.sheen}
@@ -1165,7 +1210,7 @@ export default function MoreScreen() {
         />
         <LinearGradient
           pointerEvents="none"
-          colors={["transparent", "rgba(0,0,0,0.12)", "rgba(0,0,0,0.22)"]}
+          colors={["transparent", "rgba(0,0,0,0.18)", "rgba(0,0,0,0.36)"]}
           start={{ x: 0.5, y: 0 }}
           end={{ x: 0.5, y: 1 }}
           style={s.innerVignetteBottom}
@@ -1176,12 +1221,82 @@ export default function MoreScreen() {
         <View pointerEvents="none" style={s.bottomShade} />
 
         {isTlmc ? <View pointerEvents="none" style={s.tlmcAura} /> : null}
-        {isTlmc ? <View pointerEvents="none" style={s.tlmcOrb} /> : null}
-        {isTlmc ? <View pointerEvents="none" style={s.tlmcBeam} /> : null}
-        {isTlmc ? <View pointerEvents="none" style={s.tlmcGoldOrb} /> : null}
+        {/* TLMC lights: same colours, now soft (no hard-edged circles). */}
+        {isTlmc ? <SoftGlow color="rgb(126,102,255)" size={200} maxOpacity={0.55} style={{ right: -66, top: -66 }} /> : null}
+        {isTlmc ? (
+          <SoftGlow color="rgb(255,214,120)" size={180} maxOpacity={0.24} style={{ left: -58, bottom: -64, transform: [{ scaleY: 0.55 }] }} />
+        ) : null}
+        {isTlmc ? <SoftGlow color="rgb(217,179,95)" size={140} maxOpacity={0.3} style={{ left: -46, bottom: 8 }} /> : null}
 
+        {isBibleCard ? (
+          // Bible (featured): the Bible artwork on a deep purple → black gradient with warm gold light,
+          // a soft glow behind it and a soft shadow under it; only the subtitle and Open below.
+          <>
+            <LinearGradient
+              pointerEvents="none"
+              colors={["#2C1744", "#170C27", "#09060F"]}
+              locations={[0, 0.56, 1]}
+              start={{ x: 0.15, y: 0 }}
+              end={{ x: 0.85, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={["rgba(217,179,95,0.16)", "rgba(217,179,95,0.04)", "transparent"]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 0.75 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <SoftGlow
+              color="rgb(226,184,96)"
+              size={BIBLE_GLOW}
+              maxOpacity={0.5}
+              style={{ left: (CARD_W - BIBLE_GLOW) / 2, top: BIBLE_ART_TOP + BIBLE_ART_H / 2 - BIBLE_GLOW / 2 }}
+            />
+            {/* Soft contact shadow so the Bible looks lifted from the card. */}
+            <SoftGlow
+              color="#000000"
+              size={CARD_W * 0.78}
+              maxOpacity={1.1}
+              style={{
+                left: CARD_W * 0.11,
+                top: BIBLE_ART_TOP + BIBLE_ART_H - CARD_W * 0.39 - 4,
+                transform: [{ scaleY: 0.16 }],
+              }}
+            />
+            <Image
+              source={MORE_BIBLE_ARTWORK}
+              style={{ position: "absolute", left: 12, top: BIBLE_ART_TOP, width: CARD_W - 24, height: BIBLE_ART_H }}
+              resizeMode="contain"
+              accessibilityIgnoresInvertColors
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={["transparent", "rgba(8,5,14,0.62)", "rgba(6,4,10,0.9)"]}
+              locations={[0.62, 0.8, 1]}
+              style={StyleSheet.absoluteFill}
+            />
+            <View pointerEvents="none" style={s.bibleCardRim} />
+            <View pointerEvents="none" style={s.bibleCardTopLine} />
+            <View style={s.bibleCardText} pointerEvents="none">
+              <Text style={[s.tileSub, s.bibleCardSub]} numberOfLines={1} accessibilityLabel={`${itemTitle}. ${itemSub}`}>
+                {itemSub}
+              </Text>
+              <View style={s.bibleCardCta}>
+                <Text style={s.bibleCardCtaText}>Open</Text>
+              </View>
+            </View>
+          </>
+        ) : (
         <View style={[s.tile, innerTone, premiumInnerTone, isTlmc ? s.tileTlmc : null]}>
           <View style={s.rowTop}>
+            {isMediaCard ? (
+              // Media: the gold media artwork in place of the camera icon, on a soft magenta glow.
+              <View style={s.mediaArtWrap} pointerEvents="none">
+                <SoftGlow color={surface.glowColor} size={118} maxOpacity={1.4} style={{ left: -16, top: -22 }} />
+                <Image source={MORE_MEDIA_ARTWORK} style={s.mediaArt} resizeMode="contain" accessibilityIgnoresInvertColors />
+              </View>
+            ) : (
             <View style={s.iconStack}>
               <View
                 style={[
@@ -1214,6 +1329,7 @@ export default function MoreScreen() {
                 )}
               </View>
             </View>
+            )}
           </View>
 
           <Text
@@ -1254,6 +1370,7 @@ export default function MoreScreen() {
             </View>
           </View>
         </View>
+        )}
       </Pressable>
     );
   };
@@ -1791,6 +1908,7 @@ const s = StyleSheet.create<any>({
     borderTopRightRadius: 32,
   },
 
+  themeGlowSoft: { right: -64, top: -64 },
   themeGlowOrb: {
     position: "absolute",
     right: -12,
@@ -1825,7 +1943,10 @@ const s = StyleSheet.create<any>({
     ...StyleSheet.absoluteFillObject,
     borderRadius: 32,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
+    // Glass bevel: light top edge, faint sides, darker bottom (depth that also reads on Android).
+    borderColor: "rgba(255,255,255,0.10)",
+    borderTopColor: "rgba(255,255,255,0.22)",
+    borderBottomColor: "rgba(255,255,255,0.04)",
     backgroundColor: "transparent",
   },
 
@@ -1848,6 +1969,58 @@ const s = StyleSheet.create<any>({
     backgroundColor: "rgba(0,0,0,0.18)",
   },
 
+  // Bible card (featured): artwork + subtitle + Open (same card size/position as the other cards).
+  // Media card: artwork in the icon area (slightly larger than an icon pill, same top-left placement).
+  mediaArtWrap: { width: 86, height: 74, marginTop: -6, marginBottom: -12, justifyContent: "center" },
+  mediaArt: {
+    width: 86,
+    height: 74,
+    shadowColor: "#000",
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  bibleCardRim: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 32,
+    borderWidth: 1,
+    borderTopColor: "rgba(243,217,139,0.5)",
+    borderLeftColor: "rgba(217,179,95,0.3)",
+    borderRightColor: "rgba(217,179,95,0.3)",
+    borderBottomColor: "rgba(217,179,95,0.18)",
+  },
+  bibleCardTopLine: {
+    position: "absolute",
+    left: 26,
+    right: 26,
+    top: 1,
+    height: 1,
+    borderRadius: 1,
+    backgroundColor: "rgba(255,236,180,0.55)",
+  },
+  bibleCardText: { position: "absolute", left: 16, right: 16, bottom: 14 },
+  bibleCardSub: {
+    marginTop: 0,
+    minHeight: 0,
+    maxHeight: undefined,
+    color: "rgba(243,217,139,0.95)",
+    textShadowColor: "rgba(0,0,0,0.6)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  bibleCardCta: {
+    marginTop: 9,
+    alignSelf: "flex-start",
+    minHeight: 26,
+    paddingHorizontal: 13,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    borderColor: "rgba(217,179,95,0.5)",
+    backgroundColor: "rgba(10,6,18,0.55)",
+  },
+  bibleCardCtaText: { color: "#F3D98B", fontSize: 12, fontWeight: "800", letterSpacing: 0.4 },
   tile: {
     flex: 1,
     borderRadius: 32,
