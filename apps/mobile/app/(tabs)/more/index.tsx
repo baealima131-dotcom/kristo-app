@@ -309,6 +309,12 @@ function getMoreCardToneKey(key: string): string {
 
 const MORE_BIBLE_ARTWORK = require("../../../assets/images/more-bible-card.png");
 const MORE_MEDIA_ARTWORK = require("../../../assets/images/more-media-card.png");
+const MORE_UVUMBUZI_ARTWORK = require("../../../assets/images/more-uvumbuzi-card.png");
+/** Cards whose icon is a custom artwork (same placement/size treatment for each). */
+const MORE_CARD_ARTWORK: Record<string, number> = {
+  media: MORE_MEDIA_ARTWORK,
+  uvumbuzi: MORE_UVUMBUZI_ARTWORK,
+};
 
 /**
  * Soft glow without extra libraries: concentric circles whose opacity fades outward, so the light has
@@ -875,7 +881,8 @@ export default function MoreScreen() {
   const renderCard = (item: Item) => {
     const isTlmc = item.key === "tlmc";
     const isBibleCard = item.key === "bible";
-    const isMediaCard = item.key === "media";
+    const cardArtwork = MORE_CARD_ARTWORK[item.key];
+    const isMinistriesCard = item.key === "ministries";
     const isChurchGate = !hasChurch && item.key === "church";
     const itemTitle = item.title;
     const itemSub =
@@ -976,7 +983,7 @@ export default function MoreScreen() {
         : null;
 
     const hintTone =
-      toneKey === "ministries"
+      toneKey === "ministries" || item.key === "uvumbuzi"
         ? s.tapHintGold
         : toneKey === "notifications" || toneKey === "messages"
         ? s.tapHintBlue
@@ -1103,7 +1110,7 @@ export default function MoreScreen() {
         : s.miniTagGold;
 
     const ctaPillTone =
-      item.key === "tlmc"
+      item.key === "tlmc" || item.key === "uvumbuzi"
         ? s.ctaPillGold
         : toneKey === "notifications"
         ? s.ctaPillBlue
@@ -1220,6 +1227,21 @@ export default function MoreScreen() {
         <View pointerEvents="none" style={s.floatGlow} />
         <View pointerEvents="none" style={s.bottomShade} />
 
+        {/* Ministries: richer gold/olive light and a gold glass bevel (layout unchanged). */}
+        {isMinistriesCard ? (
+          <>
+            <SoftGlow color="rgb(236,202,112)" size={230} maxOpacity={0.5} style={{ left: -74, top: -66 }} />
+            <SoftGlow color="rgb(150,128,58)" size={210} maxOpacity={0.4} style={{ right: -86, bottom: -78 }} />
+            <LinearGradient
+              pointerEvents="none"
+              colors={["rgba(255,236,180,0.10)", "transparent"]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 0.32 }}
+              style={StyleSheet.absoluteFill}
+            />
+            <View pointerEvents="none" style={s.ministriesBevel} />
+          </>
+        ) : null}
         {isTlmc ? <View pointerEvents="none" style={s.tlmcAura} /> : null}
         {/* TLMC lights: same colours, now soft (no hard-edged circles). */}
         {isTlmc ? <SoftGlow color="rgb(126,102,255)" size={200} maxOpacity={0.55} style={{ right: -66, top: -66 }} /> : null}
@@ -1290,11 +1312,12 @@ export default function MoreScreen() {
         ) : (
         <View style={[s.tile, innerTone, premiumInnerTone, isTlmc ? s.tileTlmc : null]}>
           <View style={s.rowTop}>
-            {isMediaCard ? (
-              // Media: the gold media artwork in place of the camera icon, on a soft magenta glow.
+            {cardArtwork ? (
+              // Custom artwork (Media, Uvumbuzi Lab) in place of the vector icon, on a soft glow in the
+              // card's own colour.
               <View style={s.mediaArtWrap} pointerEvents="none">
                 <SoftGlow color={surface.glowColor} size={118} maxOpacity={1.4} style={{ left: -16, top: -22 }} />
-                <Image source={MORE_MEDIA_ARTWORK} style={s.mediaArt} resizeMode="contain" accessibilityIgnoresInvertColors />
+                <Image source={cardArtwork} style={s.mediaArt} resizeMode="contain" accessibilityIgnoresInvertColors />
               </View>
             ) : (
             <View style={s.iconStack}>
@@ -1970,6 +1993,16 @@ const s = StyleSheet.create<any>({
   },
 
   // Bible card (featured): artwork + subtitle + Open (same card size/position as the other cards).
+  // Ministries card: gold glass bevel (light top edge, soft gold sides, faint bottom).
+  ministriesBevel: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 32,
+    borderWidth: 1,
+    borderTopColor: "rgba(255,226,150,0.42)",
+    borderLeftColor: "rgba(236,202,112,0.22)",
+    borderRightColor: "rgba(236,202,112,0.22)",
+    borderBottomColor: "rgba(236,202,112,0.08)",
+  },
   // Media card: artwork in the icon area (slightly larger than an icon pill, same top-left placement).
   mediaArtWrap: { width: 86, height: 74, marginTop: -6, marginBottom: -12, justifyContent: "center" },
   mediaArt: {
