@@ -51,3 +51,13 @@ apps/mobile/liveSlotsCatalog
 apps/mobile/mediaScheduleLock
 apps/mobile/mediaScheduleSlotTimes
 apps/mobile/scripts/audit-rebuild-parity-report.json
+
+# Local dev data, uploads, docs and build caches — never part of a mobile build.
+# (Local JSON stores can hold personal/test data such as emails and password hashes.)
+# Leading "/" = repository root only, so app folders named data/ or docs/ are never dropped.
+/data/
+/public/uploads/
+/docs/
+/x.png
+/xs.png
+*.tsbuildinfo
