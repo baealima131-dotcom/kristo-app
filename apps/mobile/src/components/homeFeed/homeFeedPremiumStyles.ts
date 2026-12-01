@@ -76,7 +76,15 @@ export const homeFeedPremiumStyles = StyleSheet.create({
     elevation: 22,
     overflow: "visible",
     ...(Platform.OS === "android"
-      ? { shadowOpacity: 0, shadowRadius: 0, elevation: 0 }
+      ? {
+          shadowOpacity: 0,
+          shadowRadius: 0,
+          elevation: 0,
+          // Color tone only: on iOS the gold card shadow shows through the translucent card and
+          // gives it a warm dark-gold tone. Android draws no shadow, so the card is tinted warm
+          // dark gold instead (white-on-navy alone looked flat black-grey).
+          backgroundColor: "rgba(214,182,104,0.18)",
+        }
       : {}),
   },
   thumbFrame: {

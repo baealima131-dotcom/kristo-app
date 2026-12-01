@@ -79,6 +79,10 @@ import {
 } from "@/src/components/homeFeed/theme";
 import { homeFeedPremiumStyles as homeFeedPremium } from "@/src/components/homeFeed/homeFeedPremiumStyles";
 import { kickoffHomeFeedPage0Hydrate } from "@/src/components/homeFeed/homeFeedPageCache";
+import { HomeTabIcon, signalHomeTabLongPress } from "@/src/components/homeFeed/HomeTabRing";
+import { clearTikTokFeedReturnPost } from "../video-links/index";
+import * as Haptics from "expo-haptics";
+import { QrShortcuts } from "@/src/components/qr/QrShortcuts";
 
 const VIP_BG = "#010102";
 const VIP_BORDER = "rgba(255,255,255,0.08)";
@@ -696,6 +700,14 @@ export default function TabLayout() {
   const sessionChurchId = String(session?.churchId || "").trim();
   const hasChurch = Boolean(sessionChurchId);
 
+  // Kristo QR shortcuts: long-press Church / Me (only when that tab has no LIVE / ring action).
+  const [qrShortcut, setQrShortcut] = useState<"church" | "user" | null>(null);
+  const openQrShortcut = useCallback((kind: "church" | "user") => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    console.log("KRISTO_QR_SHORTCUT_LONG_PRESS", { tab: kind === "church" ? "church" : "profile" });
+    setQrShortcut(kind);
+  }, [setQrShortcut]);
+
   const hideAnnouncementsCreate =
     segments[0] === "(tabs)" &&
     segments[1] === "more" &&
@@ -1095,15 +1107,13 @@ export default function TabLayout() {
         : ({ children }: any) => (
             <Pressable
               onPress={() => router.replace("/(tabs)/profile" as any)}
-              // Attach long press only while the ring has an action. With a no-op
-              // handler, any tap held past LIVE_RING_LONG_PRESS_MS was swallowed as
-              // a long press and onPress never ran, so the tab needed several taps.
+              // Long press: the schedule ring's action while it has one (it keeps priority),
+              // otherwise the Kristo QR shortcuts. Never a no-op handler (that swallowed taps
+              // held past LIVE_RING_LONG_PRESS_MS, so the tab needed several taps).
               onLongPress={
-                personalScheduleTabAlert ? openPersonalScheduleAlert : undefined
+                personalScheduleTabAlert ? openPersonalScheduleAlert : () => openQrShortcut("user")
               }
-              delayLongPress={
-                personalScheduleTabAlert ? LIVE_RING_LONG_PRESS_MS : undefined
-              }
+              delayLongPress={LIVE_RING_LONG_PRESS_MS}
               style={{
                 flex: 1,
                 height: 70,
@@ -1142,13 +1152,34 @@ export default function TabLayout() {
       personalScheduleTabAlert,
       session?.userId,
       router,
+      openQrShortcut,
     ]
   );
+
+  // The Home Feed itself is in front (not another tab, and not a screen pushed over the tabs).
+  const homeFeedInFront = segments[0] === "(tabs)" && String(segments[1] || "index") === "index";
+
+  const openTikTokLinkFeedFromHome = useCallback(() => {
+    signalHomeTabLongPress();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    console.log("KRISTO_HOME_LONG_PRESS_TIKTOK_FEED", { delayLongPressMs: LIVE_RING_LONG_PRESS_MS });
+    // Fresh open: always starts on the first post (only Back from an author returns to a post).
+    clearTikTokFeedReturnPost();
+    // A short beat so the recognized (cyan) ring is seen before the feed slides in.
+    setTimeout(() => router.push("/video-links" as any), 180);
+  }, [router]);
 
   return (
     <>
       <PrivateCallIncomingWatcher />
       <KristoPushBridge />
+      <QrShortcuts
+        kind={isMessagesMode ? null : qrShortcut}
+        onClose={() => setQrShortcut(null)}
+        churchId={sessionChurchId}
+        churchName={String((session as any)?.churchName || "").trim() || undefined}
+        kristoId={String((session as any)?.kristoId || "").trim() || undefined}
+      />
       <Tabs
       initialRouteName="index"
       screenOptions={{
@@ -1180,14 +1211,41 @@ export default function TabLayout() {
                   onPress={() => router.replace("/more/my-church-room/messages" as any)}
                 />
               )
-            : undefined,
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name={isMessagesMode ? "chatbubble-ellipses" : "home"}
-              color={color}
-              size={size ?? 22}
-            />
-          ),
+            : ({ children, onPress, onLongPress: _defaultLongPress, delayLongPress: _defaultDelay, style: _defaultStyle, ...rest }: any) => (
+                <Pressable
+                  {...rest}
+                  // A normal tap keeps the tab's own behavior (navigation's onPress).
+                  onPress={onPress}
+                  // Long press (same 500 ms as the Church / Me rings): the ring turns TikTok cyan
+                  // and the TikTok-only video-link feed opens in Kristo App.
+                  onLongPress={openTikTokLinkFeedFromHome}
+                  delayLongPress={LIVE_RING_LONG_PRESS_MS}
+                  // The tab bar's own top / bottom padding (and, on iPhone, the strip by the home
+                  // indicator) was outside this button, so a long press there did nothing. The hit
+                  // area now covers the whole bar height, and a finger that drifts a little while
+                  // holding keeps the long press. Left / right stay inside the Home cell.
+                  hitSlop={{ top: 12, bottom: 44, left: 0, right: 0 }}
+                  pressRetentionOffset={{ top: 40, bottom: 60, left: 24, right: 24 }}
+                  style={{
+                    flex: 1,
+                    height: 70,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    paddingTop: 6,
+                    paddingBottom: 12,
+                  }}
+                >
+                  {children}
+                </Pressable>
+              ),
+          tabBarIcon: ({ color, size }) =>
+            isMessagesMode ? (
+              <Ionicons name="chatbubble-ellipses" color={color} size={size ?? 22} />
+            ) : (
+              // Bottom tabs draw two copies of an icon (focused / not focused, cross-faded), so the
+              // ring follows the route (Home Feed in front) rather than the copy's own `focused`.
+              <HomeTabIcon focused={homeFeedInFront} color={color} size={size} />
+            ),
         }}
       />
 
@@ -1246,9 +1304,9 @@ export default function TabLayout() {
           title: churchTabTitle,
           tabBarButton: ({ children }: any) => (
             <Pressable
-              // Long press opens LIVE only while the church is live. Without a live
-              // ring there is no long-press action, so leave it off and let every
-              // tap reach onPress (a no-op long press swallowed taps held >150ms).
+              // Long press opens LIVE while the church is live (it keeps priority); otherwise
+              // the Kristo QR shortcuts (not in Messages mode, where it stays off so every
+              // tap reaches onPress: a no-op long press swallowed taps held >150ms).
               onLongPress={
                 churchIsLive
                   ? () => {
@@ -1261,10 +1319,12 @@ export default function TabLayout() {
                       });
                       openChurchLiveAsViewer("longPress", gestureAt);
                     }
-                  : undefined
+                  : !isMessagesMode
+                    ? () => openQrShortcut("church")
+                    : undefined
               }
               delayLongPress={
-                churchIsLive ? LIVE_RING_LONG_PRESS_MS : undefined
+                churchIsLive || !isMessagesMode ? LIVE_RING_LONG_PRESS_MS : undefined
               }
               onPress={async () => {
                 if (isMessagesMode) {

@@ -77,6 +77,8 @@ import {
   type ChurchLiveControlHomeFeedScheduleModel,
 } from "@/src/lib/churchLiveControlSchedule";
 import { queueOpenSharedHomeFeedPost } from "@/src/lib/homeFeedOpenSharedPost";
+import { openTikTokFeedAtPost } from "../../../../video-links/index";
+import { isVerticalFeedSharedContent } from "@/src/lib/sharedContentTarget";
 import type { SharedContentPayload } from "@/src/lib/messagesStore";
 import {
   extractApiErrorMessage,
@@ -10238,8 +10240,16 @@ const displayHeaderTitle = assignmentDisplayTitle;
 
   const handleOpenSharedPost = useCallback(
     (shared: SharedContentPayload) => {
-      const queued = queueOpenSharedHomeFeedPost(shared);
       const postId = String(shared.postId || "").trim();
+      // Shared from the vertical feed (TikTok / Church Room post): open that feed on this exact post;
+      // Back returns to this chat.
+      if (postId && isVerticalFeedSharedContent(shared)) {
+        console.log("KRISTO_SHARED_POST_OPEN_TAP", { postId, target: "vertical-feed" });
+        openTikTokFeedAtPost(postId);
+        router.push("/video-links" as any);
+        return;
+      }
+      const queued = queueOpenSharedHomeFeedPost(shared);
       console.log("KRISTO_SHARED_POST_OPEN_TAP", {
         postId,
         queued,

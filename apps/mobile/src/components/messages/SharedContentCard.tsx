@@ -1,4 +1,4 @@
-import React, { memo } from "react";
+import React, { memo, useEffect, useState } from "react";
 import {
   Image,
   Pressable,
@@ -8,6 +8,27 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import type { SharedContentPayload } from "@/src/lib/messagesStore";
+import { toRenderableImageUri } from "@/src/lib/brandedVideoPoster";
+import { homeFeedMediaUrl } from "@/src/lib/homeFeedVideoUri";
+import { isTikTokSharedContent, isVerticalFeedSharedContent } from "@/src/lib/sharedContentTarget";
+
+/** Label of the card: where the shared post comes from. */
+function sharedCardLabel(shared: SharedContentPayload): {
+  icon: keyof typeof Ionicons.glyphMap;
+  text: string;
+  color: string;
+} {
+  if (isTikTokSharedContent(shared)) {
+    return { icon: "logo-tiktok", text: "TikTok", color: "#FFFFFF" };
+  }
+  if (isVerticalFeedSharedContent(shared) && shared.type === "testimony") {
+    return { icon: "sparkles", text: "Testimony", color: "#3DA9FF" };
+  }
+  if (isVerticalFeedSharedContent(shared) && shared.type === "announcement") {
+    return { icon: "megaphone", text: "Announcement", color: "#E7C462" };
+  }
+  return { icon: "home-outline", text: "Shared from Home Feed", color: "#F4D06F" };
+}
 
 type Props = {
   shared: SharedContentPayload;
@@ -22,11 +43,28 @@ export const SharedContentCard = memo(function SharedContentCard({
   mine = false,
   onOpenPost,
 }: Props) {
-  const posterUri = String(shared.posterUri || "").trim();
-  const title = String(shared.title || shared.caption || "Shared post").trim();
+  // Messages saved earlier may hold a kristo: marker instead of a picture: show the fallback.
+  // Server paths ("/uploads/...") are joined with the API base; markers never reach <Image>.
+  const posterUri = homeFeedMediaUrl(toRenderableImageUri(shared.posterUri) || "");
+  // A cover that fails to load (e.g. an expired signed TikTok thumbnail URL) shows the same
+  // fallback as a post without a cover.
+  const [posterFailed, setPosterFailed] = useState(false);
+  useEffect(() => {
+    setPosterFailed(false);
+  }, [posterUri]);
+  const shownPosterUri = posterFailed ? "" : posterUri;
+  const label = sharedCardLabel(shared);
+  const isTikTok = label.icon === "logo-tiktok";
+  const isKristoPost = label.icon === "sparkles" || label.icon === "megaphone";
+  const opensVerticalFeed = isVerticalFeedSharedContent(shared);
+  // Church Room posts: the post text (caption) is the preview; others keep the title first.
+  const title = String(
+    (isKristoPost ? shared.caption || shared.title : shared.title || shared.caption) || "Shared post"
+  ).trim();
   const churchName = String(shared.churchName || "").trim();
   const authorName = String(shared.authorName || "").trim();
-  const metaLine = [churchName, authorName].filter(Boolean).join(" • ");
+  const creatorName = String(shared.creatorName || "").trim();
+  const metaLine = (isTikTok ? [creatorName, churchName] : [churchName, authorName]).filter(Boolean).join(" • ");
 
   const handleOpenPost = () => {
     onOpenPost?.(shared);
@@ -35,19 +73,47 @@ export const SharedContentCard = memo(function SharedContentCard({
   return (
     <View style={[styles.card, mine ? styles.cardMine : null]}>
       <View style={styles.labelRow}>
-        <Ionicons name="home-outline" size={13} color="#F4D06F" />
-        <Text style={styles.labelText}>Shared from Home Feed</Text>
+        {isTikTok ? (
+          <View style={styles.tiktokBadge}>
+            <Ionicons name="logo-tiktok" size={12} color="#FFFFFF" />
+            <Text style={styles.tiktokBadgeText}>TikTok</Text>
+          </View>
+        ) : (
+          <>
+            <Ionicons name={label.icon} size={13} color={label.color} />
+            <Text style={[styles.labelText, { color: label.color }]}>{label.text}</Text>
+          </>
+        )}
       </View>
 
-      {posterUri ? (
-        <Image source={{ uri: posterUri }} style={styles.poster} resizeMode="cover" />
+      {shownPosterUri ? (
+        <Image
+          source={{ uri: shownPosterUri }}
+          style={styles.poster}
+          resizeMode="cover"
+          onError={() => {
+            console.log("KRISTO_SHARED_CARD_COVER_FALLBACK", { postId: String(shared.postId || "") });
+            setPosterFailed(true);
+          }}
+        />
+      ) : isKristoPost ? (
+        <View style={[styles.textPreview, { borderColor: `${label.color}55` }]}>
+          <Ionicons name="chatbox-ellipses-outline" size={16} color={label.color} />
+          <Text style={styles.textPreviewBody} numberOfLines={5}>
+            {title}
+          </Text>
+        </View>
       ) : (
         <View style={styles.posterFallback}>
-          <Ionicons name="play-circle-outline" size={34} color="rgba(255,255,255,0.55)" />
+          <Ionicons
+            name={isTikTok ? "logo-tiktok" : "play-circle-outline"}
+            size={isTikTok ? 30 : 34}
+            color="rgba(255,255,255,0.55)"
+          />
         </View>
       )}
 
-      {title ? (
+      {title && !(isKristoPost && !shownPosterUri) ? (
         <Text style={styles.title} numberOfLines={3}>
           {title}
         </Text>
@@ -66,7 +132,7 @@ export const SharedContentCard = memo(function SharedContentCard({
       ) : null}
 
       <Pressable style={styles.openBtn} onPress={handleOpenPost}>
-        <Text style={styles.openBtnText}>Open post</Text>
+        <Text style={styles.openBtnText}>{opensVerticalFeed && isTikTok ? "Watch in feed" : "Open post"}</Text>
         <Ionicons name="arrow-forward" size={14} color="#0B0F17" />
       </Pressable>
     </View>
@@ -97,6 +163,37 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.2,
+  },
+  tiktokBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "#000000",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.22)",
+  },
+  tiktokBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  textPreview: {
+    width: "100%",
+    minHeight: 96,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: "#0A1626",
+    padding: 12,
+    gap: 6,
+  },
+  textPreviewBody: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "600",
   },
   poster: {
     width: "100%",

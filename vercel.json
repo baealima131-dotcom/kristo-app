@@ -19,5 +19,10 @@
         }
       ]
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "integration/youtube-homefeed-calling-20261117": false
+    }
+  }
 }

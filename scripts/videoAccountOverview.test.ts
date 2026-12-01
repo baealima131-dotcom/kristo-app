@@ -94,7 +94,7 @@ test("Home Feed / Watch author avatar and name open the in-app account page, nev
   // A link without account id / profile URL / name is not clickable.
   assert.match(row, /const canOpen = externalVideoAccount \? videoAccountOpenable : Boolean\(churchId\);/);
   const nav = read("apps/mobile/src/lib/videoAccountNavigation.ts");
-  assert.match(nav, /pathname: "\/video-account"/);
+  assert.match(nav, /pathname: isTikTokFeedSource\(params\?\.source\) \? "\/video-links\/video-account" : "\/video-account"/);
   assert.match(nav, /if \(!identity\.key\) return false;/);
 });
 

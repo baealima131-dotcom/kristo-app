@@ -35,10 +35,14 @@ import { homeFeedMediaUrl } from "@/src/lib/homeFeedVideoUri";
 import {
   buildFacebookSdkPlayerHtml,
   buildYouTubePlayerHtml,
+  buildTikTokPlayerHtml,
   parseExternalPlayerMessage,
+  tiktokVideoIdFromUrl,
   YOUTUBE_CLIENT_ORIGIN,
   youtubeVideoIdFromUrl,
 } from "@/src/lib/externalVideoPlayerHtml";
+import { useIsFocused } from "@react-navigation/native";
+import { feedVideoEnded } from "@/src/lib/tiktokFeedLoop";
 import {
   facebookOpenUrl,
   isFacebookPlayerHost,
@@ -178,18 +182,34 @@ type Props = {
   onCloseShareToChat: () => void;
 };
 
-function WatchPanelActions({
+/** Also used by the TikTok-only feed (app/video-links.tsx). */
+export function WatchPanelActions({
   item,
   onLike,
   onComment,
   onShare,
   onSave,
   onReport,
+  layout = "row",
+  railActions = ["save", "report"],
+  railLikeIconSize,
+  railLikedGlass,
 }: {
+  /** Rail only: which Kristo actions, top to bottom (default Save + Report). */
+  railActions?: ReadonlyArray<"like" | "comment" | "share" | "save" | "report">;
+  /** Rail only (TikTok review variant): a larger Like icon. */
+  railLikeIconSize?: number;
+  /** Rail only (TikTok review variant): liked state as a soft translucent heart with a glow. */
+  railLikedGlass?: { color: string; glowColor: string; glowRadius: number };
+  /**
+   * "rail": vertical column over the video (TikTok-only feed) — only Save and Report, since TikTok's
+   * player already shows its own like / comment / share; "row": the Watch bar (all actions).
+   */
+  layout?: "row" | "rail";
   item: any;
-  onLike: () => void;
-  onComment: () => void;
-  onShare: () => void;
+  onLike?: () => void;
+  onComment?: () => void;
+  onShare?: () => void;
   onSave: () => void;
   onReport: () => void;
 }) {
@@ -214,7 +234,74 @@ function WatchPanelActions({
   const commentLabel = externalVideo
     ? externalCountDisplay(engagement.commentCount, externalPlatformCount(item, "comments"), hiddenCounts.comments, formatActionCount)
     : externalCountLabel(commentCount, hiddenCounts.comments, formatActionCount);
+  const rail = layout === "rail";
   const viewLabel = externalCountDisplay(kristoViewCount, externalPlatformCount(item, "views"), false, formatActionCount);
+
+  if (rail) {
+    // Icons only (screen readers get the names); Kristo's own counts when > 0. The default rail is
+    // Save + Report; the EXPERIMENTAL TikTok review variant asks for Like / Comment / Share / Save.
+    const railCount = (count: number) => (count > 0 ? formatActionCount(count) : "");
+    const has = (name: "like" | "comment" | "share" | "save" | "report") => railActions.includes(name);
+    return (
+      <View style={styles.railActions}>
+        {has("like") && onLike ? (
+          <WatchPanelAction
+            icon={engagement.likedByMe || engagement.liked ? "heart" : "heart-outline"}
+            label={railCount(engagement.likeCount)}
+            accessibilityLabel="Like"
+            countLabel
+            active={engagement.likedByMe || engagement.liked}
+            activeColor={railLikedGlass ? railLikedGlass.color : "#FF6B8A"}
+            iconSize={railLikeIconSize}
+            activeIconStyle={
+              railLikedGlass
+                ? {
+                    textShadowColor: railLikedGlass.glowColor,
+                    textShadowOffset: { width: 0, height: 0 },
+                    textShadowRadius: railLikedGlass.glowRadius,
+                  }
+                : undefined
+            }
+            onPress={onLike}
+            rail
+          />
+        ) : null}
+        {has("comment") && onComment ? (
+          <WatchPanelAction
+            icon="chatbubble-ellipses-outline"
+            label={railCount(engagement.commentCount)}
+            accessibilityLabel="Comment"
+            countLabel
+            onPress={onComment}
+            rail
+          />
+        ) : null}
+        {has("share") && onShare ? (
+          <WatchPanelAction icon="arrow-redo-outline" label="" accessibilityLabel="Share" onPress={onShare} rail />
+        ) : null}
+        {has("save") ? (
+          <WatchPanelAction
+            icon={engagement.saved ? "bookmark" : "bookmark-outline"}
+            label=""
+            accessibilityLabel={engagement.saved ? "Saved" : "Save"}
+            active={engagement.saved}
+            onPress={onSave}
+            rail
+          />
+        ) : null}
+        {has("report") ? (
+          <WatchPanelAction
+            icon={engagement.reported ? "flag" : "flag-outline"}
+            label=""
+            accessibilityLabel={engagement.reported ? "Reported" : "Report"}
+            active={engagement.reported}
+            onPress={onReport}
+            rail
+          />
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.watchActionsRow}>
@@ -224,13 +311,13 @@ function WatchPanelActions({
         countLabel
         active={engagement.likedByMe || engagement.liked}
         activeColor="#FF6B8A"
-        onPress={onLike}
+        onPress={onLike || (() => {})}
       />
       <WatchPanelAction
         icon="chatbubble-ellipses-outline"
         label={commentLabel}
         countLabel
-        onPress={onComment}
+        onPress={onComment || (() => {})}
       />
       {externalVideo ? (
         <WatchPanelStat icon="play-circle-outline" label={viewLabel} accessibilityLabel="Views" />
@@ -239,7 +326,7 @@ function WatchPanelActions({
         icon="arrow-redo-outline"
         // Video links: Share shows its icon only, with no number.
         label={externalVideo ? "" : formatActionCount(Number(item?.shareCount || 0))}
-        onPress={onShare}
+        onPress={onShare || (() => {})}
       />
       <WatchPanelAction
         icon={engagement.saved ? "bookmark" : "bookmark-outline"}
@@ -264,7 +351,17 @@ function WatchPanelAction({
   active,
   activeColor = HOME_FEED_GOLD_SOFT,
   countLabel,
+  rail,
+  accessibilityLabel,
+  iconSize,
+  activeIconStyle,
 }: {
+  rail?: boolean;
+  accessibilityLabel?: string;
+  /** Rail only: icon size override (default 30). */
+  iconSize?: number;
+  /** Rail only: extra icon style while active (e.g. a soft glow). */
+  activeIconStyle?: any;
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   onPress: () => void;
@@ -274,22 +371,32 @@ function WatchPanelAction({
   countLabel?: boolean;
 }) {
   return (
-    <Pressable style={styles.watchAction} onPress={onPress} hitSlop={8}>
+    <Pressable
+      style={rail ? styles.railAction : styles.watchAction}
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel || label || undefined}
+    >
       <Ionicons
         name={icon}
-        size={WATCH_ACTION_ICON_SIZE}
-        color={active ? activeColor : "rgba(255,255,255,0.68)"}
+        size={rail ? iconSize || 30 : WATCH_ACTION_ICON_SIZE}
+        color={active ? activeColor : rail ? "#FFFFFF" : "rgba(255,255,255,0.68)"}
+        style={rail ? [styles.railShadow, active && activeIconStyle ? activeIconStyle : null] : undefined}
       />
-      <Text
-        style={[
-          styles.watchActionLabel,
-          countLabel ? styles.watchActionCountLabel : null,
-          active ? styles.watchActionLabelActive : null,
-        ]}
-        numberOfLines={1}
-      >
-        {label}
-      </Text>
+      {rail && !label ? null : (
+        <Text
+          style={[
+            styles.watchActionLabel,
+            countLabel ? styles.watchActionCountLabel : null,
+            active ? styles.watchActionLabelActive : null,
+            rail ? styles.railLabel : null,
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      )}
     </Pressable>
   );
 }
@@ -1072,42 +1179,6 @@ function WatchVideoSurface({
 }
 
 /** Current-video metadata — avatar, church, title, date. */
-function buildExternalVideoEmbedUrl(item: any): string | null {
-  const raw = String(item?.videoUrl || item?.url || "").trim();
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
-    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-    if (["youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"].includes(host)) {
-      const videoId = host === "youtu.be"
-        ? parsed.pathname.split("/").filter(Boolean)[0] || ""
-        : parsed.pathname === "/watch"
-          ? parsed.searchParams.get("v") || ""
-          : parsed.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})(?:\/|$)/)?.[1] || "";
-      if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return null;
-      return `https://www.youtube-nocookie.com/embed/${videoId}?playsinline=1&controls=1&rel=0&autoplay=1`;
-    }
-    if (["tiktok.com", "m.tiktok.com"].includes(host)) {
-      const videoId = parsed.pathname.match(/^\/@[A-Za-z0-9._-]+\/video\/(\d+)(?:\/|$)/)?.[1] || "";
-      if (!/^\d{8,24}$/.test(videoId)) return null;
-      return `https://www.tiktok.com/player/v1/${videoId}?controls=1&description=1&music_info=1&autoplay=1&loop=0`;
-    }
-  } catch {}
-  return null;
-}
-
-function allowExternalPlayerNavigation(request: { url: string; isTopFrame?: boolean }) {
-  if (request.isTopFrame === false) return true;
-  try {
-    const next = new URL(request.url);
-    if (next.protocol !== "https:") return false;
-    const host = next.hostname.toLowerCase().replace(/^www\./, "");
-    return ["youtube.com", "youtube-nocookie.com", "youtu.be", "tiktok.com", "m.tiktok.com"].includes(host);
-  } catch {
-    return false;
-  }
-}
-
 const FACEBOOK_EMBED_BASE_URL = "https://kristo-app.vercel.app/watch/facebook-embed";
 /** Facebook Reels are vertical (9:16) videos: they get the same Watch frame as uploaded vertical videos. */
 const FACEBOOK_REEL_VIDEO_ASPECT = 9 / 16;
@@ -1224,6 +1295,8 @@ function useExternalPlayerState(resetKey: string) {
       restoreCallAudioAfterWatchMedia("watch-external-playing");
     }
     if (message.type === "error") setFailed(true);
+    // TikTok: autoplay refused; the opening cover steps aside for TikTok's play button.
+    if (message.type === "blocked") setStarted(true);
   }, []);
   const replay = useCallback(() => {
     setEnded(false);
@@ -1462,7 +1535,52 @@ function WatchYouTubeVideoSurface({ item, videoId }: { item: any; videoId: strin
 }
 
 /** Plays public YouTube/TikTok/Facebook links in Kristo's Watch view using the platforms' players. */
-function WatchExternalVideoSurface({ item }: { item: any }) {
+/** Also used by the TikTok-only feed (app/video-links.tsx). */
+/** TikTok-only feed options: TikTok player as video engine only, driven by Kristo's overlay. */
+export type TikTokEngineOptions = {
+  /** Hide every TikTok control / caption (Kristo draws its own). */
+  engineOnly?: boolean;
+  /** Changing this number sends one overlay tap (play / sound on / pause). */
+  tapSignal?: number;
+  /** Changing this number pauses / plays the video (swipe started / settled on the same post). */
+  pauseSignal?: number;
+  playSignal?: number;
+  /** Start by itself (Settings → Autoplay Videos). Read when the player opens. Default true. */
+  autoplay?: boolean;
+  /** Autoplay With Sound; a change is sent to the open player (no reload). */
+  sound?: boolean;
+  /**
+   * TikTok-only feed: total plays when the video ends while still in front (e.g. 3 = plays again
+   * twice by itself, then the end cover). Unset / 1 = no repeat (Home Watch keeps its behavior).
+   */
+  maxPlays?: number;
+  /**
+   * iOS TikTok feed preload: this player may be a prepared neighbour of the post in front.
+   * `standby` true = muted, paused at 0, no repeat, no overlay updates; switching it to false
+   * activates the same player (seek 0 → play → sound preference) without a new load.
+   * Unset (Android / Home Watch): unchanged behavior.
+   */
+  standbyCapable?: boolean;
+  standby?: boolean;
+  /** TikTok-only feed: whether the video was playing on screen at the moment of the latest tap. */
+  tapWasPlaying?: boolean;
+  /** TikTok-only feed: back in focus (its own stack) → continue if it was playing when it lost focus. */
+  resumeOnFocus?: boolean;
+  /** TikTok-only feed: the playback position (seconds), ~1 s while playing and at every pause. */
+  onPosition?: (seconds: number) => void;
+  /** TikTok-only feed, back from an author: continue at this second; stay paused if `startPaused`. */
+  startAt?: number;
+  startPaused?: boolean;
+  /**
+   * iOS TikTok feed (Autoplay ON): coming back from the background resumes the video in front if
+   * it was playing when the app left (a video the viewer paused stays paused). Unset (Android /
+   * Home Watch): unchanged behavior (pause on background only).
+   */
+  resumeOnReturn?: boolean;
+  onPlaybackChange?: (state: { playing: boolean; muted: boolean }) => void;
+};
+
+export function WatchExternalVideoSurface({ item, tiktok }: { item: any; tiktok?: TikTokEngineOptions }) {
   if (isFacebookVideoLinkItem(item)) {
     return <WatchFacebookVideoSurface item={item} />;
   }
@@ -1470,17 +1588,272 @@ function WatchExternalVideoSurface({ item }: { item: any }) {
   if (youtubeId) {
     return <WatchYouTubeVideoSurface item={item} videoId={youtubeId} />;
   }
-  // TikTok: its embed player (no public end-of-video event to place a cover).
-  const embedUrl = buildExternalVideoEmbedUrl(item);
+  const tiktokId = tiktokVideoIdFromUrl(item?.videoUrl || item?.url);
+  if (tiktokId) {
+    return <WatchTikTokVideoSurface item={item} videoId={tiktokId} engine={tiktok} />;
+  }
   return (
     <View style={styles.externalVideoSurface}>
-      {embedUrl ? (
+      <View style={styles.externalVideoUnavailable}>
+        <Ionicons name="alert-circle-outline" size={26} color={HOME_FEED_GOLD} />
+        <Text style={styles.externalVideoUnavailableText}>Link ya video haiwezi kuchezwa hapa.</Text>
+      </View>
+    </View>
+  );
+}
+
+/** Base origin of the local TikTok player page (no request is made to it). */
+const TIKTOK_EMBED_BASE_URL = "https://kristo-app.vercel.app/watch/tiktok-embed";
+
+function isTikTokHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "tiktok.com" || host.endsWith(".tiktok.com");
+}
+
+/** Opens a TikTok page (author, sound, "Watch on TikTok") outside Kristo: https TikTok links only. */
+function openTikTokLinkOutside(raw: unknown): void {
+  try {
+    const next = new URL(String(raw || ""));
+    if (next.protocol !== "https:" || next.username || next.password || !isTikTokHost(next.hostname)) return;
+    void Linking.openURL(next.toString()).catch(() => {});
+  } catch {}
+}
+
+/**
+ * Public TikTok links play with TikTok's official Embed Player (player/v1) through its documented
+ * postMessage API: the post cover stays over the player until TikTok reports "playing"; when the
+ * video ends the cover replaces TikTok's end screen (tap to play again); playback pauses when the
+ * app goes to the background or Watch is no longer in front. Links inside the player open in
+ * TikTok / the browser, never inside Watch.
+ */
+/** Runs `action` when `value` changes after mount (not for the value it mounted with). */
+function useSignalChange(value: number, action: () => void) {
+  const last = useRef(value);
+  const actionRef = useRef(action);
+  actionRef.current = action;
+  useEffect(() => {
+    if (value === last.current) return;
+    last.current = value;
+    actionRef.current();
+  }, [value]);
+}
+
+function WatchTikTokVideoSurface({ item, videoId, engine }: { item: any; videoId: string; engine?: TikTokEngineOptions }) {
+  const engineOnly = Boolean(engine?.engineOnly);
+  // Autoplay / first sound choice are read once when this player opens, so the page never reloads.
+  const standbyCapable = engineOnly && engine?.standbyCapable === true;
+  const resumeOnReturn = engineOnly && engine?.resumeOnReturn === true;
+  const openedWith = useRef({
+    autoplay: engine?.autoplay !== false,
+    sound: engine?.sound === true,
+    standby: standbyCapable && engine?.standby === true,
+    startAt: engineOnly && Number(engine?.startAt) > 0 ? Number(engine?.startAt) : 0,
+    startPaused: engineOnly && engine?.startPaused === true,
+  }).current;
+  const html = useMemo(
+    () =>
+      buildTikTokPlayerHtml(videoId, {
+        engineOnly,
+        autoplay: openedWith.autoplay,
+        sound: openedWith.sound,
+        ...(standbyCapable ? { standbyCapable: true, standby: openedWith.standby } : {}),
+        ...(openedWith.startAt > 0 || openedWith.startPaused
+          ? { startAt: openedWith.startAt, startPaused: openedWith.startPaused }
+          : {}),
+      }),
+    [videoId, engineOnly, openedWith, standbyCapable]
+  );
+  // Standby (iOS feed preload): the app's wish; the page reports its own state in every message.
+  const standbyRef = useRef(openedWith.standby);
+  standbyRef.current = standbyCapable && engine?.standby === true;
+  const cover = externalVideoCover(item);
+  const { webViewRef, ended, started, failed, setFailed, onMessage: onPlayerMessage, replay } = useExternalPlayerState(`${item?.id || ""}:${videoId}`);
+  const screenFocused = useIsFocused();
+
+  // Engine-only mode: tell the overlay whether the video plays and whether the sound is on.
+  const playbackRef = useRef({ playing: false, muted: false });
+  const onPositionRef = useRef(engine?.onPosition);
+  onPositionRef.current = engine?.onPosition;
+  const onPlaybackChange = engine?.onPlaybackChange;
+  const soundWantedRef = useRef(engine?.sound === true);
+  soundWantedRef.current = engine?.sound === true;
+  // Repeat (TikTok-only feed): plays finished by this open player; a new player = a new cycle.
+  const maxPlays = engineOnly ? Math.max(1, Math.floor(engine?.maxPlays || 1)) : 1;
+  const playsDoneRef = useRef(0);
+  // True after a cycle stopped on the end cover; the next playback (always started by the viewer:
+  // tap, play after swipe-back) begins a new cycle.
+  const loopStoppedRef = useRef(false);
+  const focusedRef = useRef(screenFocused);
+  focusedRef.current = screenFocused;
+  const onMessage = useCallback(
+    (event: { nativeEvent: { data: string } }) => {
+      const message = engineOnly ? parseExternalPlayerMessage(event?.nativeEvent?.data) : null;
+      if (message?.type === "pos") {
+        // Playback position for the feed (back from an author continues there); nothing else uses it.
+        if (typeof message.position === "number") onPositionRef.current?.(message.position);
+        return;
+      }
+      if (standbyCapable && message && typeof message.standby === "boolean") {
+        // A switch sent before the page had loaded is re-sent until the page agrees.
+        if (message.standby && !standbyRef.current) {
+          webViewRef.current?.injectJavaScript("window.kristoActivate && window.kristoActivate(); true;");
+        } else if (!message.standby && standbyRef.current) {
+          webViewRef.current?.injectJavaScript("window.kristoStandby && window.kristoStandby(); true;");
+        }
+        // A prepared neighbour: no repeat, no sound, no overlay state (only the start cover learns
+        // the player has drawn a frame).
+        if (message.standby || standbyRef.current) {
+          if (message.type === "playing") onPlayerMessage(event);
+          return;
+        }
+      }
+      if (message?.type === "playing" && loopStoppedRef.current) {
+        loopStoppedRef.current = false;
+        playsDoneRef.current = 0;
+      }
+      if (message?.type === "ended" && maxPlays > 1) {
+        const decision = feedVideoEnded(playsDoneRef.current, {
+          maxPlays,
+          // Never by itself in the background / behind another screen.
+          canAutoReplay: AppState.currentState === "active" && focusedRef.current,
+        });
+        playsDoneRef.current = decision.playsDone;
+        if (__DEV__) {
+          console.log("KRISTO_TIKTOK_FEED_LOOP", {
+            postId: String(item?.id || ""),
+            playsDone: decision.playsDone,
+            maxPlays,
+            action: decision.action,
+          });
+        }
+        if (decision.action === "stop") {
+          loopStoppedRef.current = true;
+          // TikTok-only feed: no empty end cover — the player rests on the video's first frame,
+          // paused, with Kristo's play icon; a tap plays again (new cycle).
+          if (engineOnly) {
+            webViewRef.current?.injectJavaScript("window.kristoRest && window.kristoRest(); true;");
+            if (onPlaybackChange) {
+              playbackRef.current = { ...playbackRef.current, playing: false };
+              onPlaybackChange(playbackRef.current);
+            }
+            return;
+          }
+        }
+        if (decision.action === "replay") {
+          // Plays again at once; the end cover never shows in between.
+          webViewRef.current?.injectJavaScript("window.kristoReplay && window.kristoReplay(); true;");
+          return;
+        }
+      }
+      onPlayerMessage(event);
+      if (!engineOnly) return;
+      if (!message) return;
+      // A sound choice made while the page was still loading reaches it here.
+      if (message.type === "playing") {
+        webViewRef.current?.injectJavaScript(
+          `window.kristoSetSound && window.kristoSetSound(${soundWantedRef.current ? "true" : "false"}); true;`
+        );
+      }
+      if (!onPlaybackChange) return;
+      const next = { ...playbackRef.current };
+      if (message.type === "playing") next.playing = true;
+      else if (message.type === "paused" || message.type === "ended") next.playing = false;
+      else if (message.type === "muted") next.muted = Boolean(message.value);
+      else return;
+      playbackRef.current = next;
+      onPlaybackChange(next);
+    },
+    [onPlayerMessage, onPlaybackChange, engineOnly, webViewRef, maxPlays, item?.id, standbyCapable]
+  );
+
+  const inject = useCallback((js: string) => webViewRef.current?.injectJavaScript(`${js}; true;`), [webViewRef]);
+  // Signals act only when they change after this player opened (a new post never inherits one).
+  useSignalChange(engine?.tapSignal || 0, () => {
+    // A replay the viewer starts from the end cover begins a new cycle of plays.
+    if (ended || loopStoppedRef.current) {
+      playsDoneRef.current = 0;
+      loopStoppedRef.current = false;
+    }
+    // The viewer's intent as seen when tapping (the feed passes it); TikTok's own state can lag.
+    const sawPlaying = typeof engine?.tapWasPlaying === "boolean" ? engine.tapWasPlaying : playbackRef.current.playing;
+    inject(`window.kristoTapAs ? window.kristoTapAs(${sawPlaying ? "true" : "false"}) : (window.kristoTap && window.kristoTap())`);
+  });
+  // iOS feed preload: becoming the post in front / a neighbour again switches this same player.
+  const standbyWanted = standbyCapable && engine?.standby === true;
+  const standbySent = useRef(openedWith.standby);
+  useEffect(() => {
+    if (!standbyCapable || standbySent.current === standbyWanted) return;
+    standbySent.current = standbyWanted;
+    playsDoneRef.current = 0;
+    loopStoppedRef.current = false;
+    inject(standbyWanted ? "window.kristoStandby && window.kristoStandby()" : "window.kristoActivate && window.kristoActivate()");
+  }, [standbyCapable, standbyWanted, inject]);
+  useSignalChange(engine?.pauseSignal || 0, () => inject("window.kristoPause && window.kristoPause()"));
+  useSignalChange(engine?.playSignal || 0, () => inject("window.kristoPlay && window.kristoPlay()"));
+  const soundWanted = engine?.sound === true;
+  const soundSent = useRef(openedWith.sound);
+  useEffect(() => {
+    if (!engineOnly || soundSent.current === soundWanted) return;
+    soundSent.current = soundWanted;
+    inject(`window.kristoSetSound && window.kristoSetSound(${soundWanted ? "true" : "false"})`);
+  }, [engineOnly, soundWanted, inject]);
+
+  const pause = useCallback(() => {
+    webViewRef.current?.injectJavaScript("window.kristoPause && window.kristoPause(); true;");
+  }, [webViewRef]);
+
+  useEffect(() => {
+    // The app really leaves the screen (home button, app switch, lock). A system dialog over the
+    // app (permission prompt; iOS "inactive") keeps playing.
+    let playingWhenLeft = false;
+    const sub = AppState.addEventListener("change", (next) => {
+      if (next === "background") {
+        playingWhenLeft = playbackRef.current.playing;
+        pause();
+      } else if (next === "active" && resumeOnReturn) {
+        const resume = playingWhenLeft && focusedRef.current && !standbyRef.current;
+        playingWhenLeft = false;
+        if (resume) inject("window.kristoPlay && window.kristoPlay()");
+      }
+    });
+    return () => sub.remove();
+  }, [pause, resumeOnReturn, inject]);
+
+  // Losing focus pauses. TikTok-only feed (resumeOnFocus): its own stack keeps it mounted under an
+  // author / Church Overview, so coming back continues the video if it was playing when it left (a
+  // video the viewer paused stays paused); a prepared neighbour stays paused.
+  const resumeOnFocus = engineOnly && engine?.resumeOnFocus === true;
+  const playingWhenBlurredRef = useRef(false);
+  useEffect(() => {
+    if (!screenFocused) {
+      playingWhenBlurredRef.current = playbackRef.current.playing;
+      pause();
+    } else if (resumeOnFocus && playingWhenBlurredRef.current) {
+      playingWhenBlurredRef.current = false;
+      if (!standbyRef.current) inject("window.kristoPlay && window.kristoPlay()");
+    }
+  }, [screenFocused, pause, resumeOnFocus, inject]);
+
+  const allowNavigation = useCallback((request: { url: string; isTopFrame?: boolean }) => {
+    if (request.url === "about:blank" || request.url.startsWith(TIKTOK_EMBED_BASE_URL)) return true;
+    // The player itself runs in its own frame.
+    if (request.isTopFrame === false) return true;
+    // Anything that would replace the page opens outside Kristo (TikTok links only).
+    openTikTokLinkOutside(request.url);
+    return false;
+  }, []);
+
+  const showPlayer = Boolean(html) && !failed;
+  return (
+    <View style={styles.externalVideoSurface}>
+      {showPlayer ? (
         <WebView
-          key={embedUrl}
-          source={{ uri: embedUrl }}
+          ref={webViewRef}
+          key={`${videoId}`}
+          source={{ html: html!, baseUrl: TIKTOK_EMBED_BASE_URL }}
           style={styles.externalVideoWebView}
           containerStyle={styles.externalVideoWebViewContainer}
-          originWhitelist={["https://*"]}
+          originWhitelist={["https://*", "about:blank"]}
           javaScriptEnabled
           domStorageEnabled
           allowsInlineMediaPlayback
@@ -1488,24 +1861,54 @@ function WatchExternalVideoSurface({ item }: { item: any }) {
           allowsFullscreenVideo
           scrollEnabled={false}
           bounces={false}
-          setSupportMultipleWindows={false}
-          onShouldStartLoadWithRequest={allowExternalPlayerNavigation}
+          onShouldStartLoadWithRequest={allowNavigation}
+          onOpenWindow={(event) => openTikTokLinkOutside(event?.nativeEvent?.targetUrl)}
+          onMessage={onMessage}
+          onError={() => setFailed(true)}
           accessibilityLabel="TikTok video player"
         />
       ) : (
         <View style={styles.externalVideoUnavailable}>
-          <Ionicons name="alert-circle-outline" size={26} color={HOME_FEED_GOLD} />
-          <Text style={styles.externalVideoUnavailableText}>Link ya video haiwezi kuchezwa hapa.</Text>
+          <Ionicons name="logo-tiktok" size={26} color="#FFFFFF" />
+          <Text style={styles.externalVideoUnavailableText}>Video hii ya TikTok haiwezi kuchezwa hapa.</Text>
+          <Pressable
+            onPress={() => openTikTokLinkOutside(item?.videoUrl || item?.url)}
+            style={styles.facebookOpenButton}
+            accessibilityRole="button"
+            accessibilityLabel="Fungua TikTok"
+          >
+            <Ionicons name="open-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.facebookOpenButtonText}>Fungua TikTok</Text>
+          </Pressable>
         </View>
       )}
+      {showPlayer && !started && !ended ? <ExternalVideoStartCover cover={cover} /> : null}
+      {showPlayer && ended ? <ExternalVideoEndCover cover={cover} onReplay={replay} /> : null}
     </View>
   );
 }
 
-function WatchVideoMeta({ item, fallbackTitle = "" }: { item: any; fallbackTitle?: string }) {
+/** Also used by the TikTok-only feed (app/video-links.tsx). */
+export function WatchVideoMeta({
+  item,
+  fallbackTitle = "",
+  overlay = false,
+  hideGenericTitle = false,
+  refined = false,
+}: {
+  item: any;
+  fallbackTitle?: string;
+  /** TikTok review variant: refined name / date typography. */
+  refined?: boolean;
+  /** TikTok review variant: no title line when it is only the generic "Video". */
+  hideGenericTitle?: boolean;
+  /** Over the video (TikTok-only feed): white text with shadow, caption in two lines, no box. */
+  overlay?: boolean;
+}) {
   const churchRoomPost = isChurchRoomMemberFeedPost(item);
   const postTitle = resolveHomeFeedVideoTitle(item);
-  const titleLine = churchRoomPost ? resolveFeedPostTypeTitle(item) : postTitle || fallbackTitle;
+  const rawTitleLine = churchRoomPost ? resolveFeedPostTypeTitle(item) : postTitle || fallbackTitle;
+  const titleLine = hideGenericTitle && String(rawTitleLine || "").trim().toLowerCase() === "video" ? "" : rawTitleLine;
   // Video links show the platform's publish date; the embed player reports no playback, so a
   // Kristo view is counted after 3 seconds on screen.
   const externalVideo = String(item?.source || "").trim().toLowerCase() === "system-admin-video-link";
@@ -1530,21 +1933,30 @@ function WatchVideoMeta({ item, fallbackTitle = "" }: { item: any; fallbackTitle
   }, [externalVideo, postId, serverViewCount]);
 
   return (
-    <View style={styles.metaRow}>
-      <View style={styles.avatarRing}>
-        <View style={styles.avatarGlow}>
-          <FeedChurchBrandRow item={item} variant="watch" part="avatar" source="watch-screen" />
+    <View style={overlay ? styles.overlayMetaRow : styles.metaRow}>
+      <View style={[styles.avatarRing, overlay ? styles.overlayAvatarRing : null]}>
+        <View style={[styles.avatarGlow, overlay ? styles.overlayAvatarGlow : null]}>
+          <FeedChurchBrandRow item={item} variant="watch" part="avatar" source={overlay ? "tiktok-feed" : "watch-screen"} />
         </View>
       </View>
       <View style={styles.metaTextCol}>
-        <FeedChurchBrandRow item={item} variant="watch" part="name" source="watch-screen" />
+        <FeedChurchBrandRow
+          item={item}
+          variant="watch"
+          part="name"
+          source={overlay ? "tiktok-feed" : "watch-screen"}
+          nameStyle={refined ? styles.refinedName : undefined}
+        />
         {titleLine ? (
-          <Text style={styles.videoTitle} numberOfLines={3}>
+          <Text style={[styles.videoTitle, overlay ? [styles.overlayText, styles.overlayTitle] : null]} numberOfLines={overlay ? 2 : 3}>
             {titleLine}
           </Text>
         ) : null}
         {whenLabel ? (
-          <Text style={styles.dateMuted} numberOfLines={1}>
+          <Text
+            style={[styles.dateMuted, overlay ? [styles.overlayText, styles.overlayDate] : null, refined ? styles.refinedDate : null]}
+            numberOfLines={1}
+          >
             {whenLabel}
           </Text>
         ) : null}
@@ -2146,6 +2558,7 @@ export const HomeFeedWatchScreen = memo(function HomeFeedWatchScreen({
         <HomeFeedShareSheet
           visible={shareSheetOpen}
           payload={sharePayload}
+          sourceItem={shareSourceItem}
           onClose={onCloseShare}
           onOpenShareToChat={onOpenShareToChat}
         />
@@ -2410,6 +2823,41 @@ const styles = StyleSheet.create({
   panelContent: {
     position: "relative",
     zIndex: 1,
+  },
+  // TikTok-only feed overlay (over the video, no panel).
+  overlayMetaRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  // TikTok-only feed: thinner, softer gold ring; title a little larger; date quieter.
+  overlayAvatarRing: { borderWidth: 2, borderColor: "rgba(244,208,111,0.7)" },
+  // The brand row draws a 44 dp photo: the clip circle is the same size and centres it, so the photo
+  // sits evenly inside the ring (it used to sit top-left inside a 46 dp clip).
+  overlayAvatarGlow: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  // TikTok review variant: name prominent and readable over video, date subtle.
+  refinedName: {
+    fontSize: 15,
+    fontWeight: "600",
+    letterSpacing: 0.35,
+    color: "#F3D98A",
+    textShadowColor: "rgba(0,0,0,0.7)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  refinedDate: { fontSize: 11, letterSpacing: 0.3, color: "rgba(255,255,255,0.55)" },
+  overlayTitle: { fontSize: 15, lineHeight: 20, fontWeight: "700" },
+  overlayDate: { color: "rgba(255,255,255,0.62)", marginTop: 0, letterSpacing: 0.2 },
+  overlayText: {
+    textShadowColor: "rgba(0,0,0,0.75)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  railActions: { alignItems: "center", gap: 26 },
+  railAction: { alignItems: "center", justifyContent: "center", minWidth: 56, gap: 3 },
+  railShadow: { textShadowColor: "rgba(0,0,0,0.6)", textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
+  railLabel: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    textShadowColor: "rgba(0,0,0,0.75)",
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   metaRow: {
     flexDirection: "row",

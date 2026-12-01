@@ -24,7 +24,9 @@ test("with no creator picture the link shows its initial (no cache key, no fallb
   const ctx = utils.slice(utils.indexOf("export function resolveHomeFeedAvatarCacheContext("));
   assert.match(
     ctx,
-    /remoteUris\.length === 0 && String\(item\?\.source \|\| ""\)\.trim\(\)\.toLowerCase\(\) === "system-admin-video-link"[\s\S]{0,200}cacheKey: ""/
+    // isExternalVideoAccountLink: video links of a YouTube / TikTok / Facebook account (church-owned
+    // Church Video Links use their church's picture instead).
+    /remoteUris\.length === 0 && isExternalVideoAccountLink\(item\)[\s\S]{0,200}cacheKey: ""/
   );
 });
 

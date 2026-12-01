@@ -175,7 +175,8 @@ export function slimHomeFeedPageCacheRow(row: unknown): Record<string, unknown> 
   // channel picture and the platform counts, so cached cards match fresh ones.
   if (String(input.source || "").trim().toLowerCase() === "system-admin-video-link") {
     // videoDisplayType says which platform (youtube/facebook/tiktok) plays the link in Watch.
-    for (const key of ["videoDisplayType", "publishedAt", "creatorAvatarUrl", "creatorName", "creatorProfileUrl"] as const) {
+    // linkOwnerType / ownerChurchId: Church Video Links keep opening their Church Overview.
+    for (const key of ["videoDisplayType", "publishedAt", "creatorAvatarUrl", "creatorName", "creatorProfileUrl", "linkOwnerType", "ownerChurchId"] as const) {
       const value = trimCacheString(input[key], key);
       if (value) out[key] = value;
     }

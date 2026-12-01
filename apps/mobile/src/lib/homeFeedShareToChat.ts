@@ -5,7 +5,9 @@ import { getSessionSync } from "@/src/lib/kristoSession";
 import {
   buildSharedContentPayload,
   type HomeFeedSharePayload,
+  type SharedContentOptions,
 } from "@/src/lib/homeFeedShare";
+import { fetchDirectMessageInbox } from "@/src/lib/directMessagesApi";
 import {
   ensureThread,
   sendMessage,
@@ -13,8 +15,8 @@ import {
 } from "@/src/lib/messagesStore";
 import { getMinistriesCache, peekMinistriesCache } from "@/src/lib/screenDataCache";
 
-export type ShareToChatRoomKind = "ministry" | "church";
-export type ShareToChatRoomSendKind = "ministry" | "church-live-control";
+export type ShareToChatRoomKind = "ministry" | "church" | "direct";
+export type ShareToChatRoomSendKind = "ministry" | "church-live-control" | "direct";
 
 export type ShareToChatRoom = {
   roomId: string;
@@ -26,6 +28,9 @@ export type ShareToChatRoom = {
   isMember: true;
   canAccess: boolean;
   memberRole?: string;
+  /** Direct messages: the friend's picture and id (the room is the existing dm: thread). */
+  avatarUri?: string;
+  peerUserId?: string;
 };
 
 type MinistryRow = {
@@ -251,10 +256,39 @@ export async function loadShareToChatRooms(): Promise<ShareToChatRoom[]> {
   return rooms;
 }
 
+/**
+ * Messages: the viewer's existing direct-message threads, most recent first. Each is the existing
+ * dm: room of that friend (the server's room id), so sharing reuses it and never creates another.
+ */
+export async function loadShareToDirectThreads(): Promise<ShareToChatRoom[]> {
+  const rows = await fetchDirectMessageInbox();
+  const seen = new Set<string>();
+  const threads: ShareToChatRoom[] = [];
+  for (const row of [...rows].sort((a, b) => Number(b.timestampMs || 0) - Number(a.timestampMs || 0))) {
+    const roomId = String(row?.roomId || "").trim();
+    if (!roomId.startsWith("dm:") || seen.has(roomId)) continue;
+    seen.add(roomId);
+    threads.push({
+      roomId,
+      title: String(row?.peerName || row?.title || "Member").trim() || "Member",
+      sub: String(row?.subtitle || "Direct message"),
+      kind: "direct",
+      roomKind: "direct",
+      isMember: true,
+      canAccess: true,
+      avatarUri: String(row?.avatarUri || ""),
+      peerUserId: String(row?.peerUserId || ""),
+    });
+  }
+  console.log("KRISTO_SHARE_TO_CHAT_DM_THREADS", { count: threads.length });
+  return threads;
+}
+
 export async function sendSharedContentToRoom(
   room: ShareToChatRoom,
   feedPayload: HomeFeedSharePayload,
-  sourceItem?: any
+  sourceItem?: any,
+  options?: SharedContentOptions
 ): Promise<{ ok: boolean; error?: string }> {
   const roomId = String(room.roomId || room.ministryId || "").trim();
   if (!roomId) return { ok: false, error: "Missing room" };
@@ -262,7 +296,7 @@ export async function sendSharedContentToRoom(
     return { ok: false, error: "You do not have access to this chat room." };
   }
 
-  const sharedContent = buildSharedContentPayload(feedPayload, sourceItem);
+  const sharedContent = buildSharedContentPayload(feedPayload, sourceItem, options);
   const clientId = `share_${Date.now()}_${Math.random().toString(16).slice(2)}`;
   const text = String(feedPayload.title || "Shared post").trim() || "Shared post";
   const session = getSessionSync();
@@ -274,6 +308,7 @@ export async function sendSharedContentToRoom(
     ministryId: room.ministryId || null,
     postId: feedPayload.postId,
     kind: "shared_content",
+    openIn: sharedContent.openIn || "home",
   });
 
   try {

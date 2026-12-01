@@ -1,5 +1,6 @@
 import { router } from "expo-router";
 import { videoAccountIdentity } from "@/src/lib/videoAccountKey";
+import { isTikTokFeedSource } from "@/src/lib/churchProfileNavigation";
 
 /** True when the video-link post names its account (id, profile URL or name). */
 export function canOpenVideoAccountOverview(item: any): boolean {
@@ -21,7 +22,8 @@ export function openVideoAccountOverviewFromFeedItem(item: any, params?: { sourc
     source: params?.source || null,
   });
   router.push({
-    pathname: "/video-account",
+    // From the TikTok-only feed: inside its stack, so the feed (and its player) stays mounted.
+    pathname: isTikTokFeedSource(params?.source) ? "/video-links/video-account" : "/video-account",
     params: {
       key: identity.key,
       provider: identity.provider,

@@ -45,7 +45,7 @@ export function isVisibleVideoLinkItem(item: any): boolean {
   if (String(item?.source || "") !== "system-admin-video-link") return false;
   if (item?.deleted === true) return false;
   if (String(item?.status || item?.scheduleStatus || "").trim().toLowerCase() === "deleted") return false;
-  if (item?.hiddenByReports === true || item?.hiddenBySystemAdmin === true) return false;
+  if (item?.hiddenByReports === true || item?.hiddenBySystemAdmin === true || item?.hiddenByChurch === true) return false;
   const mediaStatus = String(item?.mediaStatus || "").trim().toLowerCase();
   if (mediaStatus && mediaStatus !== "ready") return false;
   try {
@@ -92,11 +92,19 @@ function youtubeStrongKey(creatorId: string, profileUrl: string): string {
   return "";
 }
 
-function tiktokStrongKey(creatorId: string, profileUrl: string): string {
+function tiktokStrongKey(creatorId: string, profileUrl: string, videoUrl = ""): string {
   for (const raw of [creatorId, profileUrl]) {
     const url = parseUrl(raw);
     const first = url?.pathname.split("/").filter(Boolean)[0] || "";
     if (first.startsWith("@") && first.length > 1) return `tiktok:${decodeURIComponent(first).toLowerCase()}`;
+  }
+  // TikTok's oEmbed may return no author_url: the public video link itself names the account
+  // (https://www.tiktok.com/@handle/video/{id}).
+  const video = parseUrl(videoUrl);
+  const host = String(video?.hostname || "").toLowerCase().replace(/^(www|m)\./, "");
+  const parts = video?.pathname.split("/").filter(Boolean) || [];
+  if (host === "tiktok.com" && parts[1] === "video" && parts[0]?.startsWith("@") && parts[0].length > 1) {
+    return `tiktok:${decodeURIComponent(parts[0]).toLowerCase()}`;
   }
   return "";
 }
@@ -125,7 +133,7 @@ export function videoAccountIdentity(item: any): VideoAccountIdentity {
     provider === "youtube"
       ? youtubeStrongKey(creatorId, profileUrl)
       : provider === "tiktok"
-        ? tiktokStrongKey(creatorId, profileUrl)
+        ? tiktokStrongKey(creatorId, profileUrl, String(item?.videoUrl || item?.url || "").trim())
         : provider === "facebook"
           ? facebookStrongKey(creatorId, profileUrl)
           : "";

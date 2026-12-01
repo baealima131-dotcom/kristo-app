@@ -361,6 +361,14 @@ export default function SystemAdminScreen() {
       href: "/more/system-admin/report-center",
     },
     {
+      key: "app_version",
+      title: "App Version Control",
+      subtitle: "Minimum versions • force update • store links",
+      badge: "CONTROL",
+      icon: "phone-portrait-outline",
+      href: "/more/system-admin/app-version",
+    },
+    {
       key: "buyer_protection",
       title: "Buyer Protection",
       subtitle: "SOKO case review queue • evidence and recommendations",

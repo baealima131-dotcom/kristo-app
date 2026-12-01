@@ -63,6 +63,13 @@ import {
   summarizeActiveMediaSchedule,
 } from "@/lib/mediaScheduleLock";
 import {
+  feedItemVisibility,
+  isDeletedFeedItem,
+  isDiscoverableFeedItem,
+  isHiddenByReportsFeedItem,
+  isStrictChurchFeedDiscoverable,
+} from "@/app/api/_lib/feedVisibility";
+import {
   formatLocalIsoDateFromMs,
   localCalendarDateFromString,
 } from "@/lib/scheduleDateUtils";
@@ -1386,8 +1393,16 @@ function scanFeedItemForRepairImageUri(item: any, avatarFields: unknown[]): stri
   return "";
 }
 
+/** Bible posts (payload origin "bible"): their only photo is the card background, never post media. */
+function isBibleOriginFeedItem(item: any): boolean {
+  if (!item || typeof item !== "object") return false;
+  return String(item.origin || item.payload?.origin || "") === "bible";
+}
+
 function resolveFeedPostImageFields(item: any) {
   if (isVideoFeedPostItem(item)) return { repaired: false as const };
+  // Never "repair" a Bible post into a photo post from its biblePassage.style.background.imageUrl.
+  if (isBibleOriginFeedItem(item)) return { repaired: false as const };
 
   const avatarFields = feedPostImageAvatarFields(item);
   const explicitCandidates = collectExplicitFeedPostImageCandidates(item);
@@ -1525,6 +1540,7 @@ function logFeedPostImageFieldsDiag(item: any) {
 }
 
 function applyFeedPostImageEnrichment(item: any) {
+  if (isBibleOriginFeedItem(item)) return { patch: {} as Record<string, unknown>, repaired: false as const };
   const postId = String(item?.id || "").trim();
   const isVideoItem = isVideoFeedPostItem(item);
   const resolved = resolveFeedPostImageFields(item);
@@ -2829,9 +2845,6 @@ async function viewerHasActiveChurchMembership(churchId: string, userId?: string
   return !!active && String(active.churchId || "").trim() === cid;
 }
 
-function feedItemVisibility(item: any) {
-  return String(item?.visibility || item?.audience || "public").toLowerCase();
-}
 
 function feedItemScopeLabel(item: any): "GLOBAL" | "CHURCH" {
   if (isMediaScheduleFeedItem(item)) return "CHURCH";
@@ -2881,64 +2894,9 @@ function isGlobalFeedDiscoverable(item: any, viewerChurchId: string) {
   return Boolean(viewerCid && itemChurchId === viewerCid);
 }
 
-/** Church tab/room: only the viewer's church (+ discoverability rules). */
-function isStrictChurchFeedDiscoverable(item: any, viewerChurchId: string) {
-  const itemChurchId = String(item?.churchId || "").trim();
-  const ownerCid = String(item?.ownerChurchId || "").trim();
-  const viewerCid = String(viewerChurchId || "").trim();
-  if (!viewerCid) return false;
 
-  if (itemChurchId && itemChurchId !== viewerCid) {
-    if (!ownerCid || ownerCid !== viewerCid) return false;
-  }
 
-  return isDiscoverableFeedItem(item, viewerChurchId);
-}
 
-function isDeletedFeedItem(item: any) {
-  if (item?.deleted === true) return true;
-  if (String(item?.deletedAt || "").trim()) return true;
-  const status = String(item?.status || item?.scheduleStatus || "").trim().toLowerCase();
-  return status === "deleted";
-}
-
-function isHiddenByReportsFeedItem(item: any) {
-  // Also leaves out video links a System Admin hid from the Home Feed.
-  return item?.hiddenByReports === true || item?.hiddenBySystemAdmin === true;
-}
-
-function isDiscoverableFeedItem(item: any, viewerChurchId: string) {
-  if (isDeletedFeedItem(item)) return false;
-  if (isHiddenByReportsFeedItem(item)) return false;
-
-  const itemChurchId = String(item?.churchId || "").trim();
-  const viewerCid = String(viewerChurchId || "").trim();
-
-  if (isMediaScheduleFeedItem(item)) {
-    return Boolean(viewerCid);
-  }
-
-  const visibility = feedItemVisibility(item);
-  const member = Boolean(String(viewerChurchId || "").trim());
-
-  if (visibility.includes("church")) {
-    return member && itemChurchId === viewerCid;
-  }
-
-  if (member) {
-    if (
-      visibility.includes("public") ||
-      visibility.includes("global") ||
-      visibility.includes("members")
-    ) {
-      return true;
-    }
-
-    return itemChurchId === viewerCid;
-  }
-
-  return visibility.includes("public") || visibility.includes("global");
-}
 
 async function resolveViewerChurchId(
   req: NextRequest,
@@ -3156,6 +3114,8 @@ async function handleFeedGet(
       const storageItems = (await listFeedItems())
         .filter((x: any) => !isDeletedFeedItem(x))
         .filter((x: any) => String(x?.churchId || "") === viewerChurchId)
+        // Church Video Links are managed in Media → Video Links, not in church storage.
+        .filter((x: any) => !isExternalVideoLinkFeedItem(x))
         .filter((x: any) => (storageMode === "media" ? isMediaOwnedFeedItem(x) : true))
         .filter((x) => (type ? x.type === type : true))
         .slice()
@@ -3291,6 +3251,9 @@ async function handleFeedGet(
     const allRows = rawRows
       .filter((x: any) => {
         if (isDeletedFeedItem(x)) return false;
+        // Church Video Links carry the church's id but belong to the Home Feed only; the church
+        // feed / room stays as it was.
+        if (!isGlobalFeedScope && isExternalVideoLinkFeedItem(x)) return false;
         const isMediaUpload =
           String(x?.source || "") === "media-upload" ||
           String(x?.ownershipType || "") === "media";
@@ -5304,12 +5267,47 @@ const ministryId = resolveScheduleMinistryId(null, body);
     }
   }
 
+  // Bible → "Post as Testimony": verified verse text, daily limit (only these posts are counted).
+  // A passage (1–12 verses of one chapter, with a card style) gets its title and text rebuilt from the
+  // database; the older single-verse form (bibleVerse) is still accepted.
+  let bibleVerseRef: import("@/app/api/_lib/bible/bibleTestimony").BibleVerseRef | null = null;
+  let biblePassage: import("@/app/api/_lib/bible/bibleTestimony").BiblePassage | null = null;
+  let biblePassageText: { title: string; text: string } | null = null;
+  if (body?.biblePassage) {
+    const { checkBiblePassageTestimony } = await import("@/app/api/_lib/bible/bibleTestimony");
+    const { extractPublicVideoStorageKey } = await import("@/app/api/_lib/media/objectStorage");
+    const check = await checkBiblePassageTestimony({
+      input: body.biblePassage,
+      source: String(source || ""),
+      userId: viewerUserId,
+      isOwnMedia: (url) => Boolean(extractPublicVideoStorageKey(url)),
+    });
+    if (!check.ok) {
+      console.log("KRISTO_BIBLE_TESTIMONY_REJECTED", { userId: viewerUserId, code: check.code });
+      return NextResponse.json({ ok: false, error: check.error, code: check.code }, { status: check.status });
+    }
+    biblePassage = check.passage;
+    biblePassageText = { title: check.title, text: check.text };
+  } else if (body?.bibleVerse) {
+    const { checkBibleTestimony } = await import("@/app/api/_lib/bible/bibleTestimony");
+    const check = await checkBibleTestimony({ input: body.bibleVerse, text: String(text || ""), source: String(source || ""), userId: viewerUserId });
+    if (!check.ok) {
+      console.log("KRISTO_BIBLE_TESTIMONY_REJECTED", { userId: viewerUserId, code: check.code });
+      return NextResponse.json({ ok: false, error: check.error, code: check.code }, { status: check.status });
+    }
+    bibleVerseRef = check.verse;
+  }
+
   const item: ChurchFeedItem = {
     id: makeId("feed"),
     churchId,
     type,
     title,
     text,
+    ...(bibleVerseRef ? { origin: "bible", bibleVerse: bibleVerseRef } : {}),
+    ...(biblePassage && biblePassageText
+      ? { origin: "bible", biblePassage, title: biblePassageText.title, text: biblePassageText.text }
+      : {}),
     videoUrl,
     mediaUri: resolvedCreateImageUri || sanitizedMedia.mediaUri,
     source,

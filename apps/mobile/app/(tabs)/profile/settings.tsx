@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { setVideoPlaybackPrefs, useVideoPlaybackPrefs } from "@/src/lib/videoPlaybackPrefs";
 import {
   ActivityIndicator,
   Alert,
@@ -290,6 +291,7 @@ function PrivacySettingRow({
 }
 
 export default function ProfileSettingsScreen() {
+  const videoPrefs = useVideoPlaybackPrefs();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { session, exitSessionFast } = useKristoSession();
@@ -1410,6 +1412,35 @@ export default function ProfileSettingsScreen() {
               : "Save Changes"}
           </Text>
         </Pressable>
+
+        <Text style={s.sectionLabel}>Video Playback</Text>
+        <View style={s.privacyCard}>
+          <View style={s.privacyIntro}>
+            <View style={s.privacyIntroIcon}>
+              <Ionicons name="play-circle-outline" size={22} color={GOLD} />
+            </View>
+            <View style={s.privacyIntroText}>
+              <Text style={s.privacyIntroTitle}>Video feed</Text>
+              <Text style={s.privacyIntroSub}>
+                How videos start in the full-screen video feed. Saved on this device.
+              </Text>
+            </View>
+          </View>
+          <PrivacySettingRow
+            icon="play-outline"
+            title="Autoplay Videos"
+            subtitle="Videos start by themselves."
+            value={videoPrefs?.autoplayVideos !== false}
+            onChange={(value) => void setVideoPlaybackPrefs({ autoplayVideos: value })}
+          />
+          <PrivacySettingRow
+            icon="volume-high-outline"
+            title="Autoplay With Sound"
+            subtitle="Autoplayed videos start with sound."
+            value={videoPrefs?.autoplayWithSound === true}
+            onChange={(value) => void setVideoPlaybackPrefs({ autoplayWithSound: value })}
+          />
+        </View>
 
         <Text style={s.sectionLabel}>Account</Text>
         <View style={s.sectionCard}>

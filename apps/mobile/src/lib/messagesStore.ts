@@ -105,6 +105,15 @@ export type SharedContentPayload = {
   posterUri?: string;
   videoUri?: string;
   shareUrl?: string;
+  /**
+   * Where "Open" goes. "vertical-feed" = the full-screen TikTok / Church Room feed, on this exact
+   * post. Missing (older messages, Home Feed shares) = the Home Feed, as before.
+   */
+  openIn?: "vertical-feed";
+  /** External platform of the post (e.g. "tiktok"); missing for Kristo's own posts. */
+  provider?: string;
+  /** Creator handle / name on that platform (e.g. "@nasa"). */
+  creatorName?: string;
 };
 
 export type MsgItem = {
