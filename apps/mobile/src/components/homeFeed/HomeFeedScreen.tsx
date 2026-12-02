@@ -55,6 +55,7 @@ import {
   resolveSharedPostOpenAction,
 } from "@/src/lib/homeFeedOpenSharedPost";
 import { consumeHomeFeedWatchRequest } from "@/src/lib/homeFeedWatchRequest";
+import { consumeHomeFeedSearchRequest } from "@/src/lib/homeFeedSearchRequest";
 import { buildHomeFeedVideoOpenPayload } from "./homeFeedUtils";
 import {
   normalizeCommentPostId,
@@ -3847,6 +3848,12 @@ export default function HomeFeedScreen() {
     console.log("KRISTO_WATCH_REQUEST_OPEN", { postId: payload.postId, source: request.source });
     handleVideoPress(payload);
   }, [screenFocused, handleVideoPress]);
+
+  // The vertical feed's Search button asked for Home's search: open the existing sheet once.
+  useEffect(() => {
+    if (!screenFocused) return;
+    if (consumeHomeFeedSearchRequest()) setSearchSheetOpen(true);
+  }, [screenFocused]);
 
   useEffect(() => {
     if (activeIndex >= visibleData.length && visibleData.length > 0) {

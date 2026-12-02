@@ -55,7 +55,7 @@ export const HomeFeedTopBar = memo(function HomeFeedTopBar({ onSearchPress }: Pr
   );
 });
 
-function PremiumSearchButton({ onPress }: { onPress: () => void }) {
+export function PremiumSearchButton({ onPress }: { onPress: () => void }) {
   const scale = useRef(new Animated.Value(1)).current;
   const pressDepth = useRef(new Animated.Value(0)).current;
 

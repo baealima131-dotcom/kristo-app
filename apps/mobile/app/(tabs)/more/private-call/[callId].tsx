@@ -1414,7 +1414,7 @@ export default function PrivateCallScreen() {
     void cancelIncomingCallNotification(session.id);
   }, [session?.id, session?.status, role]);
 
-  // A connected call is handed to PrivateCallOngoingHost (tabs layout). The host owns the
+  // A connected call is handed to PrivateCallOngoingHost (root layout). The host owns the
   // LiveKit room, audio, microphone, timer, the CallKit call (iOS) and the ongoing-call
   // foreground notification (Android), so Back / leaving this screen never disconnects it.
   useEffect(() => {

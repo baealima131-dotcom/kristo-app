@@ -1,5 +1,7 @@
 import { getSessionSync } from "@/src/lib/kristoSession";
 import { isKristoVerboseFeedDebug } from "@/src/lib/kristoDebugFlags";
+import { HOME_FEED_ROTATION } from "@/src/lib/homeFeedRotation";
+import { recordHomeFeedLeads } from "@/src/lib/homeFeedRotationMemory";
 import {
   buildHomeFeedMixContext,
   homeFeedMixSeedKey,
@@ -226,6 +228,10 @@ export function rankHomeFeedYoutubeStreamRows<T>(
       seedKey,
       index: new Map(ranked.map((row, index) => [rowKeyFn(row), index])),
     };
+    // This session's top posts "led" it: the next sessions rotate them lower for a while.
+    recordHomeFeedLeads(
+      ranked.slice(0, HOME_FEED_ROTATION.leadTopCount).map((row: any) => String(row?.id || rowKeyFn(row)))
+    );
   }
 
   console.log("KRISTO_HOME_FEED_YOUTUBE_ROTATE", {

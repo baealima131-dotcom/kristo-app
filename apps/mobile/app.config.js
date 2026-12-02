@@ -42,6 +42,8 @@ module.exports = {
       // Calls: background audio + CallKit/VoIP push (iOS); strips unused push capabilities.
       "./plugins/withoutIosPushCapabilities",
       "./plugins/withIosCalls",
+      // Calls (Android 14+): microphone foreground service for a call in the background.
+      "./plugins/withAndroidCallForegroundService",
       ...(isProductionEasBuild ? ["./plugins/withAndroidProductionAbis"] : []),
     ],
   },

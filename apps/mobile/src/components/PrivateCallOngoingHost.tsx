@@ -35,6 +35,7 @@ import {
   type PrivateCallUnavailablePrompt,
 } from "@/src/lib/privateCallOngoingStore";
 import { takePreconnectedPrivateCallRoom } from "@/src/lib/privateCallPreconnect";
+import { useKristoSession } from "@/src/lib/KristoSessionProvider";
 import { PRIVATE_CALL_UNAVAILABLE_SOURCE } from "@/src/lib/privateCallRingingAudio";
 import { fetchPrivateCallSession, isPrivateCallTerminalStatus } from "@/src/lib/privateCallService";
 import {
@@ -66,25 +67,31 @@ export function useOngoingCallElapsed(startedAt: number) {
 }
 
 /**
- * Mounted once in the tabs layout. Owns the connected private call so it survives leaving the
- * call screen, shows the "Simu inaendelea" bar while the call screen is not on screen, and
- * plays the caller's "hapatikani" prompt as a small banner after the call screen closed.
+ * Mounted once in the ROOT layout (app/_layout.tsx), above the root navigator: the root is a Slot
+ * that renders only the screen in front, so a host inside the tabs layout was unmounted — and the
+ * call disconnected — whenever a root screen (vertical feed, church activity feed…) opened. Owns the
+ * connected private call so it survives every navigation, and plays the caller's "hapatikani" prompt
+ * as a small banner after the call screen closed. The persistent "Simu inaendelea" bar is
+ * OngoingCallTopBar (top of the app, return only).
  */
-export function PrivateCallOngoingHost({ bottomOffset }: { bottomOffset: number }) {
+export function PrivateCallOngoingHost() {
   const ongoing = useOngoingPrivateCallState();
   const call = ongoing.call;
+  const { session, loading } = useKristoSession() as any;
+  const sessionUserId = String(session?.userId || "").trim();
+
+  // Mounted at the root, the host outlives sign-out: a call never continues for a signed-out (or
+  // different) account.
+  useEffect(() => {
+    if (!call || loading) return;
+    if (sessionUserId && sessionUserId === call.currentUserId) return;
+    console.log("KRISTO_PRIVATE_CALL_ENDED_SESSION_CHANGED", { callId: call.callId, signedIn: Boolean(sessionUserId) });
+    void endOngoingPrivateCall("session-changed", { notifyServer: true });
+  }, [call, loading, sessionUserId]);
 
   return (
     <>
       {call ? <OngoingCallEngine key={call.callId} call={call} /> : null}
-      {call && ongoing.focusedCallId !== call.callId ? (
-        <OngoingCallBar
-          call={call}
-          startedAt={ongoing.startedAt}
-          connected={!!ongoing.room}
-          bottomOffset={bottomOffset}
-        />
-      ) : null}
       {ongoing.prompt && !call ? (
         <UnavailablePromptBanner key={ongoing.prompt.callId} prompt={ongoing.prompt} />
       ) : null}
@@ -342,83 +349,6 @@ function OngoingMicSync({ call }: { call: OngoingPrivateCall }) {
   }, [call.callId, call.currentUserId]);
 
   return null;
-}
-
-/** "Simu inaendelea — Rudi kwenye simu" bar above the tabs, with return and hang-up buttons. */
-function OngoingCallBar({
-  call,
-  startedAt,
-  connected,
-  bottomOffset,
-}: {
-  call: OngoingPrivateCall;
-  startedAt: number;
-  connected: boolean;
-  bottomOffset: number;
-}) {
-  const router = useRouter();
-  const elapsed = useOngoingCallElapsed(startedAt);
-  const pulse = useRef(new Animated.Value(0)).current;
-  const [hangingUp, setHangingUp] = useState(false);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-        Animated.timing(pulse, { toValue: 0, duration: 900, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
-
-  const returnToCall = () => {
-    console.log("KRISTO_PRIVATE_CALL_ONGOING_RETURN", { callId: call.callId });
-    router.push({
-      pathname: "/more/private-call/[callId]",
-      params: call.returnTo ? { callId: call.callId, returnTo: call.returnTo } : { callId: call.callId },
-    } as any);
-  };
-
-  const hangUp = () => {
-    if (hangingUp) return;
-    setHangingUp(true);
-    void endOngoingPrivateCall("ongoing-bar-hangup", { notifyServer: true });
-  };
-
-  return (
-    <View pointerEvents="box-none" style={[styles.barWrap, { bottom: bottomOffset }]}>
-      <View style={styles.bar}>
-        <Pressable
-          onPress={returnToCall}
-          accessibilityRole="button"
-          accessibilityLabel="Rudi kwenye simu"
-          style={({ pressed }) => [styles.barMain, pressed && styles.pressed]}
-        >
-          <Animated.View style={[styles.liveDot, { opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }) }]} />
-          <View style={styles.barTextWrap}>
-            <Text style={styles.barTitle} numberOfLines={1}>
-              Simu inaendelea · {call.peerName}
-            </Text>
-            <Text style={styles.barSubtitle} numberOfLines={1}>
-              {connected ? formatOngoingCallDuration(elapsed) : "Inaunganisha…"} · Rudi kwenye simu
-            </Text>
-          </View>
-          <Ionicons name="chevron-up" size={18} color="rgba(255,255,255,0.8)" />
-        </Pressable>
-        <Pressable
-          onPress={hangUp}
-          disabled={hangingUp}
-          accessibilityRole="button"
-          accessibilityLabel="Kata simu"
-          hitSlop={6}
-          style={({ pressed }) => [styles.hangupBtn, (pressed || hangingUp) && styles.pressed]}
-        >
-          <Ionicons name="call" size={18} color="#FFF" style={styles.hangupIcon} />
-        </Pressable>
-      </View>
-    </View>
-  );
 }
 
 /**

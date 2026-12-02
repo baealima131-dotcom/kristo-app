@@ -57,6 +57,8 @@ import {
   externalPlatformCount,
 } from "@/src/lib/facebookVideoLink";
 import { recordQualifiedHomeFeedPostView, useHomeFeedPostViewCount } from "@/src/lib/homeFeedPostViews";
+import { markHomeFeedPostWatched } from "@/src/lib/homeFeedRotationMemory";
+import { WatchCallBar } from "@/src/components/calls/OngoingCallTopBar";
 import {
   safePauseVideoPlayer,
   safePlayVideoPlayer,
@@ -622,6 +624,12 @@ function WatchVideoSurface({
 }) {
   const item = payload.item;
   const postId = String(payload.postId || "").trim();
+  // Opened in Watch (3 s): the Home Feed rotates it lower for a few days (homeFeedRotation.ts).
+  useEffect(() => {
+    if (!postId) return;
+    const timer = setTimeout(() => markHomeFeedPostWatched(postId), 3000);
+    return () => clearTimeout(timer);
+  }, [postId]);
   // Chosen once per opened video: the disk-cached file when it is already there, else the network
   // URL. The disk cache filling in later (index hydrate / download done) must not swap the source
   // mid-start — that replaced the player while it was loading and the video never appeared.
@@ -2384,6 +2392,9 @@ export const HomeFeedWatchScreen = memo(function HomeFeedWatchScreen({
     >
       <View style={styles.screen}>
         <StatusBar barStyle="light-content" />
+        {/* Connected call: the same "Simu inaendelea" bar (Watch covers the app); tapping it closes
+            Watch and returns to the call. The header below starts under it. */}
+        <WatchCallBar onBeforeReturn={onClose} />
         <View style={styles.headerChrome}>
           <LinearGradient
             colors={["#2B003D", "#5A007A"]}

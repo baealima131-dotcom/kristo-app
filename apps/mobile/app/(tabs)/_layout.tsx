@@ -55,7 +55,6 @@ import {
 import { pauseHomeFeedBackgroundWorkForLiveNavigation } from "@/src/lib/liveRoomStartup";
 import { PrivateCallIncomingWatcher } from "@/src/components/PrivateCallIncomingWatcher";
 import { KristoPushBridge } from "@/src/components/KristoPushBridge";
-import { PrivateCallOngoingHost } from "@/src/components/PrivateCallOngoingHost";
 import {
   pinLiveKitPublisherHostBeforeToken,
   pinLiveRoomSession,
@@ -1390,10 +1389,8 @@ export default function TabLayout() {
 
       <Tabs.Screen name="_ministry_hidden/index" options={{ href: null }} />
     </Tabs>
-    {/* Connected private call: keeps running across screens; "Simu inaendelea" bar above the tabs. */}
-    <PrivateCallOngoingHost
-      bottomOffset={hideTabBar ? safeBottom + 12 : 70 + androidNavInset + 8}
-    />
+    {/* The connected private call (PrivateCallOngoingHost) and its "Simu inaendelea" bar live in the
+        root layout, so opening a root screen never unmounts — and disconnects — the call. */}
     {showMoreTabShell ? (
       <View
         pointerEvents="none"

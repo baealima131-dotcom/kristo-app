@@ -14,7 +14,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import { Stack, router } from "expo-router";
+import { Stack, router, useNavigation } from "expo-router";
 import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -76,13 +76,31 @@ import {
   TIKTOK_FEED_MAX_PLAYS,
   newTikTokFeedSession,
   orderTikTokFeedItems,
+  rankVerticalFeedOrder,
   tiktokFeedSessionOrder,
   tiktokFeedStartIndex,
   type TikTokFeedSession,
 } from "@/src/lib/tiktokFeedLoop";
+import {
+  loadVerticalFeedMemory,
+  markVerticalFeedPostSeen,
+  peekVerticalFeedMemory,
+  rememberVerticalFeedSessionFirst,
+} from "@/src/lib/verticalFeedMemory";
+import { recordQualifiedHomeFeedPostView } from "@/src/lib/homeFeedPostViews";
+import { KristoBrandLogo } from "@/src/components/homeFeed/KristoBrandLogo";
+import { HEADER_INBOX_ROUTES, HeaderInboxIcons } from "@/src/components/homeFeed/HeaderInboxIcons";
+import { PremiumSearchButton } from "@/src/components/homeFeed/HomeFeedTopBar";
+import { openMessagesInbox } from "@/src/lib/openMessagesInbox";
+import { queueHomeFeedSearchRequest } from "@/src/lib/homeFeedSearchRequest";
 
 // Ask the purple-panel kill switch early (when this route loads), so the first page has the answer.
 if (TIKTOK_REVIEW_VARIANT_BUILD) void refreshTikTokPanelSwitch();
+// Read the on-device order memory (seen posts, recent first posts) early as well.
+void loadVerticalFeedMemory();
+
+/** A post counts as seen after this long in front (its next sessions place it lower). */
+const VERTICAL_FEED_SEEN_MS = 2000;
 
 /**
  * TikTok-only video-link feed (Home long-press): one post per screen, full screen, swiped up /
@@ -111,6 +129,8 @@ if (TIKTOK_REVIEW_VARIANT_BUILD) void refreshTikTokPanelSwitch();
  * width: e.g. iPhone 15 393 × (852 − 59 − 34 − 40) = 393 × 719, and 9:16 at 393 wide needs 699.
  */
 const TOP_BAR = 40;
+/** Room kept free on each side of the centred logo: padding + Back (34) + gap + Search (36) + margin. */
+const HEADER_SIDE_INSET = 10 + 34 + 10 + 36 + 8;
 /** Free right-hand space: below TikTok's logo (ends ~7 %) and above TikTok's counts (start ~77 %). */
 const RAIL_MIN_TOP_RATIO = 0.1;
 const RAIL_MAX_BOTTOM_RATIO = 0.72;
@@ -163,6 +183,22 @@ let returnPlayback: { postId: string; time: number; playing: boolean } | null = 
 let feedSession: TikTokFeedSession | null = null;
 /** The previous session's first post (a new session avoids starting with it again). */
 let lastSessionFirst: string | null = null;
+/** When the current session started (the time its weighted order is computed for). */
+let feedSessionStartedAt = 0;
+
+/**
+ * The current session's order for these posts. Fresh open: weighted order (seen memory, small
+ * freshness bonus, per-open jitter, author spread, recent first posts avoided). After that the
+ * session's order is kept (new posts at the end, removed ones drop out).
+ */
+function feedSessionOrderFor(rawItems: any[] | undefined): string[] {
+  const ids = (rawItems || []).map((row: any) => String(row?.id || ""));
+  if (!feedSession) return ids;
+  if (!feedSession.order && rawItems?.length) {
+    return rankVerticalFeedOrder(rawItems, { seed: feedSession.seed, nowMs: feedSessionStartedAt, memory: peekVerticalFeedMemory() });
+  }
+  return tiktokFeedSessionOrder(ids, feedSession);
+}
 
 /** Home long-press (fresh open): forget the remembered post, and start a new feed session (new order). */
 export function clearTikTokFeedReturnPost() {
@@ -551,6 +587,7 @@ function HeartBurst({ x, y, onDone }: { x: number; y: number; onDone: () => void
 export default function TikTokVideoLinksScreen() {
   // Purple panel: this build has it AND the server kill switch is ON (else the compliant layout).
   const TIKTOK_REVIEW_VARIANT = useTikTokReviewVariant();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<TikTokLinkFeed | null>(() => peekTikTokLinkFeed());
   const [loading, setLoading] = useState(!data);
@@ -606,14 +643,14 @@ export default function TikTokVideoLinksScreen() {
 
   // This session's order (fresh open → new seeded order; otherwise the session's order is kept).
   useState(() => {
-    if (!feedSession) feedSession = newTikTokFeedSession(Date.now(), lastSessionFirst);
+    if (!feedSession) {
+      feedSession = newTikTokFeedSession(Date.now(), lastSessionFirst);
+      feedSessionStartedAt = Date.now();
+    }
     return null;
   });
   const rawItems = data?.items;
-  const sessionOrder = useMemo(() => {
-    const ids = (rawItems || []).map((row: any) => String(row?.id || ""));
-    return feedSession ? tiktokFeedSessionOrder(ids, feedSession) : ids;
-  }, [rawItems]);
+  const sessionOrder = useMemo(() => feedSessionOrderFor(rawItems), [rawItems]);
   const items = useMemo(() => orderTikTokFeedItems(rawItems || [], sessionOrder), [rawItems, sessionOrder]);
   useEffect(() => {
     if (!sessionOrder.length || !feedSession) return;
@@ -643,11 +680,39 @@ export default function TikTokVideoLinksScreen() {
   // The restored post gets its position only until the viewer moves to another post.
   const [resumeActive, setResumeActive] = useState(true);
   const [startIndex, setStartIndex] = useState<number | null>(null);
+  // A new session (fresh open or shared post), not Back into the same session.
+  const [freshSession] = useState(() => !feedSession?.order);
   if (startIndex === null && items.length) {
     const start = tiktokFeedStartIndex(items, resumePostId);
     setStartIndex(start);
     setActiveIndex(start);
+    // Remembered across restarts: the next sessions avoid starting with the same posts.
+    if (freshSession) rememberVerticalFeedSessionFirst(String(items[start]?.id || ""));
   }
+
+  // Seen memory + server view history: a post in front for ~2 s is remembered on this device (the
+  // next sessions place it lower), and a qualified view goes to the existing record_view (video 3 s,
+  // Church Room post 2 s — the server's own minimums).
+  const activeItem = items[activeIndex];
+  const activeItemId = String(activeItem?.id || "");
+  const activeIsKristo = isChurchRoomVerticalItem(activeItem);
+  const activeHasImages = Array.isArray(activeItem?.verticalImages) && activeItem.verticalImages.length > 0;
+  useEffect(() => {
+    if (!activeItemId || startIndex === null) return;
+    const seenTimer = setTimeout(() => markVerticalFeedPostSeen(activeItemId), VERTICAL_FEED_SEEN_MS);
+    const viewMs = activeIsKristo ? 2000 : 3000;
+    const viewTimer = setTimeout(() => {
+      void recordQualifiedHomeFeedPostView({
+        postId: activeItemId,
+        dwellMs: viewMs,
+        mediaKind: activeIsKristo ? (activeHasImages ? "image" : "text") : "video",
+      });
+    }, viewMs);
+    return () => {
+      clearTimeout(seenTimer);
+      clearTimeout(viewTimer);
+    };
+  }, [activeItemId, activeIsKristo, activeHasImages, startIndex]);
   // A shared post that is not in this viewer's feed (removed, hidden, or another church's post):
   // say so honestly instead of silently showing a different post as if it were the shared one.
   const [sharedMissing, setSharedMissing] = useState(false);
@@ -925,8 +990,9 @@ export default function TikTokVideoLinksScreen() {
         </View>
       )}
 
-      {/* Kristo's top bar (above the video, Kristo purple like the Home header, thin gold rule):
-          back, and the "tap for sound" chip while muted. Covers the status bar area too. */}
+      {/* Kristo's top bar (above the video, Kristo purple like the Home header, thin gold rule), with
+          Home's own pieces: Back, Search (opens Home's search), the KRISTO logo, Messages and Call.
+          Covers the status bar area too. The "tap for sound" chip sits just below the bar. */}
       <View style={[s.topBarBg, { height: insets.top + TOP_BAR }]} pointerEvents="none" />
       <View style={[s.topBar, { top: insets.top }]} pointerEvents="box-none">
         <Pressable
@@ -938,6 +1004,26 @@ export default function TikTokVideoLinksScreen() {
         >
           <Ionicons name="chevron-back" size={20} color={GOLD_SOFT} style={s.backIcon} />
         </Pressable>
+        <PremiumSearchButton
+          onPress={() => {
+            // Home's existing search sheet: go to Home, which opens it once.
+            queueHomeFeedSearchRequest("vertical-feed");
+            router.navigate("/(tabs)" as any);
+          }}
+        />
+        <View style={s.brandCenter} pointerEvents="none">
+          <KristoBrandLogo />
+        </View>
+        <View style={s.headerInbox}>
+          <HeaderInboxIcons
+            onOpen={(target) =>
+              // Same as Home: Messages returns to the inbox already in the stack; Call opens Calls.
+              target === "messages" ? openMessagesInbox(navigation as any) : router.push(HEADER_INBOX_ROUTES[target] as any)
+            }
+          />
+        </View>
+      </View>
+      <View style={[s.belowBar, { top: insets.top + TOP_BAR + 8 }]} pointerEvents="none">
         {sharedMissing ? (
           <View style={s.soundChip} pointerEvents="none" accessibilityLiveRegion="polite">
             <Ionicons name="information-circle" size={14} color={GOLD_SOFT} />
@@ -1097,6 +1183,19 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.05)",
   },
   backBtnPressed: { backgroundColor: "rgba(245,215,120,0.16)" },
+  // KRISTO logo centred between Back + Search (left) and Messages + Call (right), as on Home.
+  brandCenter: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: HEADER_SIDE_INSET,
+    right: HEADER_SIDE_INSET,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerInbox: { marginLeft: "auto" },
+  // The "tap for sound" / "shared post unavailable" chip, just below the bar.
+  belowBar: { position: "absolute", left: 0, right: 0, alignItems: "center" },
   // The chevron's visual centre sits right of its box: nudge it so it looks centred in the ring.
   backIcon: { marginLeft: -2 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 },

@@ -9,6 +9,8 @@ import React, { useCallback, useLayoutEffect, useState } from "react";
 import { Platform } from "react-native";
 import { Slot } from "expo-router";
 import { DefaultTheme, ThemeProvider } from "@react-navigation/native";
+import { OngoingCallTopBarFrame } from "@/src/components/calls/OngoingCallTopBar";
+import { PrivateCallOngoingHost } from "@/src/components/PrivateCallOngoingHost";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
@@ -73,13 +75,19 @@ export default function RootLayout() {
       <AppVersionGate>
       <KristoSessionProvider>
         <SokoStripeProvider>
-          {Platform.OS === "android" ? (
-            <ThemeProvider value={ANDROID_NAV_THEME}>
+          {/* Connected private call: the persistent top bar (screens below shift down, nothing is
+              covered) around every screen, and the host that owns the call — both at the root, so
+              no navigation can unmount and disconnect the call. */}
+          <OngoingCallTopBarFrame>
+            {Platform.OS === "android" ? (
+              <ThemeProvider value={ANDROID_NAV_THEME}>
+                <Slot />
+              </ThemeProvider>
+            ) : (
               <Slot />
-            </ThemeProvider>
-          ) : (
-            <Slot />
-          )}
+            )}
+          </OngoingCallTopBarFrame>
+          <PrivateCallOngoingHost />
           <SafetyAccountEnforcementGate />
         </SokoStripeProvider>
       </KristoSessionProvider>

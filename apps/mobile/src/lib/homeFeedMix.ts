@@ -1,5 +1,7 @@
 import { getSessionSync } from "@/src/lib/kristoSession";
 import { resolveHomeFeedVideoDisplayTypeHint } from "@/src/lib/homeFeedVideoDisplayType";
+import { homeFeedRotationPenalty, type HomeFeedRotationMemory } from "@/src/lib/homeFeedRotation";
+import { homeFeedRotationMemoryLoaded, peekHomeFeedRotationMemory } from "@/src/lib/homeFeedRotationMemory";
 
 /*
  * Home Feed / Watch mixing.
@@ -125,6 +127,11 @@ function viewCount(row: any) {
   return count(row?.viewCount ?? row?.views ?? row?.platformStats?.views);
 }
 
+/** Views inside Kristo only (never a platform's public count such as YouTube views). */
+function kristoViewCount(row: any) {
+  return count(row?.viewCount ?? row?.views);
+}
+
 /** Video shape family: vertical (full-screen / 4:5) or landscape; "" when unknown. */
 export function homeFeedFormatFamily(row: any): "vertical" | "landscape" | "" {
   const type = resolveHomeFeedVideoDisplayTypeHint(row);
@@ -148,13 +155,16 @@ export function homeFeedFreshnessPoints(row: any, nowMs = Date.now()) {
   return ageDays >= 7 ? 0 : HOME_FEED_MIX_WEIGHTS.freshness * (1 - ageDays / 7);
 }
 
-/** Interactions per day for posts up to 14 days old (bounded). */
+/**
+ * Kristo interactions per day for posts up to 14 days old (bounded). Kristo activity only: a
+ * platform's public views (YouTube) already count in the views signal, so they are not counted again.
+ */
 export function homeFeedTrendingPoints(row: any, nowMs = Date.now()) {
   const created = createdMs(row);
   if (!created) return 0;
   const ageDays = (nowMs - created) / DAY_MS;
   if (ageDays > 14) return 0;
-  const perDay = (interactions(row) + viewCount(row) / 50) / Math.max(1, ageDays);
+  const perDay = (interactions(row) + kristoViewCount(row) / 50) / Math.max(1, ageDays);
   return logPoints(perDay, HOME_FEED_MIX_WEIGHTS.trending, 20);
 }
 
@@ -197,15 +207,35 @@ export type HomeFeedMixContext = {
   seedKey: string;
   nowMs: number;
   preferredFormat: "vertical" | "landscape" | "";
+  /** Rotation memory as it was when this mix session started (homeFeedRotation.ts). */
+  rotation?: HomeFeedRotationMemory;
 };
 
 /** Time used for freshness / trending, fixed per mix session so repeated rankings agree. */
 let sessionClock = { seedKey: "", nowMs: 0 };
 
+/**
+ * Rotation memory, fixed per mix session (like the clock): leads recorded by this session's own
+ * first page only affect the next sessions. Until the stored memory has been read it is re-read.
+ */
+let sessionRotation: { seedKey: string; loaded: boolean; memory: HomeFeedRotationMemory } = {
+  seedKey: "",
+  loaded: false,
+  memory: { led: {}, watched: {} },
+};
+
 export function buildHomeFeedMixContext(knownRows: any[]): HomeFeedMixContext {
   const seedKey = homeFeedMixSeedKey();
   if (sessionClock.seedKey !== seedKey) sessionClock = { seedKey, nowMs: Date.now() };
-  return { seedKey, nowMs: sessionClock.nowMs, preferredFormat: likedFormatPreference(knownRows) };
+  if (sessionRotation.seedKey !== seedKey || !sessionRotation.loaded) {
+    sessionRotation = { seedKey, loaded: homeFeedRotationMemoryLoaded(), memory: peekHomeFeedRotationMemory() };
+  }
+  return {
+    seedKey,
+    nowMs: sessionClock.nowMs,
+    preferredFormat: likedFormatPreference(knownRows),
+    rotation: sessionRotation.memory,
+  };
 }
 
 export function scoreHomeFeedRow(row: any, rowKey: string, ctx: HomeFeedMixContext) {
@@ -218,14 +248,17 @@ export function scoreHomeFeedRow(row: any, rowKey: string, ctx: HomeFeedMixConte
   const freshness = homeFeedFreshnessPoints(row, ctx.nowMs);
   const variety =
     (fnv1a(`${ctx.seedKey}:${rowKey}`) / 0xffffffff) * HOME_FEED_MIX_WEIGHTS.sessionVariety;
+  // Temporary: recently led a session / recently watched (fades to 0; boosts are unchanged).
+  const rotation = homeFeedRotationPenalty([String(row?.id || ""), rowKey], ctx.rotation, ctx.nowMs);
   return {
-    total: personal + formatAffinity + quality + trending + freshness + variety,
+    total: personal + formatAffinity + quality + trending + freshness + variety - rotation,
     personal,
     formatAffinity,
     quality,
     trending,
     freshness,
     variety,
+    rotation,
   };
 }
 

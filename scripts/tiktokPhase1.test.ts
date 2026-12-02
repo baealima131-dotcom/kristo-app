@@ -738,7 +738,7 @@ test("return to the same post: saved when the feed goes away, read once, cleared
 test("return to the same post: start index applied before the list / any player mounts", () => {
   const screen = read("apps/mobile/app/video-links/index.tsx");
   // Resolved in the render where posts first exist (active index set in the same render).
-  assert.match(screen, /if \(startIndex === null && items\.length\) \{\s*const start = tiktokFeedStartIndex\(items, resumePostId\);\s*setStartIndex\(start\);\s*setActiveIndex\(start\);\s*\}/);
+  assert.match(screen, /if \(startIndex === null && items\.length\) \{\s*const start = tiktokFeedStartIndex\(items, resumePostId\);\s*setStartIndex\(start\);\s*setActiveIndex\(start\);\s*\/\/[^\n]*\n\s*if \(freshSession\) rememberVerticalFeedSessionFirst\(String\(items\[start\]\?\.id \|\| ""\)\);\s*\}/);
   // The list (which owns every player) waits for it, then opens at that page.
   assert.match(screen, /\{pageHeight && prefs && startIndex !== null \? \(\s*<FlatList\s*ref=\{listRef\}\s*data=\{items\}\s*initialScrollIndex=\{startIndex\}/);
   assert.match(screen, /getItemLayout=\{\(_, index\) => \(\{ length: pageHeight, offset: pageHeight \* index, index \}\)\}/);
@@ -1081,8 +1081,10 @@ test("feed session order: a reload keeps the session's positions; new posts appe
   assert.deepEqual(feedLoop.orderTikTokFeedItems(items, ["c", "a", "b"]).map((x: any) => x.id), ["c", "a", "b"]);
   // Wiring: session created on a fresh open only, kept at module level, cleared by the Home long-press.
   const screen = read("apps/mobile/app/video-links/index.tsx");
-  assert.match(screen, /if \(!feedSession\) feedSession = newTikTokFeedSession\(Date\.now\(\), lastSessionFirst\);/);
-  assert.match(screen, /return feedSession \? tiktokFeedSessionOrder\(ids, feedSession\) : ids;/);
+  assert.match(screen, /if \(!feedSession\) \{\s*feedSession = newTikTokFeedSession\(Date\.now\(\), lastSessionFirst\);\s*feedSessionStartedAt = Date\.now\(\);\s*\}/);
+  // Fresh open → weighted order; afterwards the session's order is kept.
+  assert.match(screen, /if \(!feedSession\.order && rawItems\?\.length\) \{\s*return rankVerticalFeedOrder\(rawItems, \{ seed: feedSession\.seed, nowMs: feedSessionStartedAt, memory: peekVerticalFeedMemory\(\) \}\);\s*\}\s*return tiktokFeedSessionOrder\(ids, feedSession\);/);
+  assert.match(screen, /const sessionOrder = useMemo\(\(\) => feedSessionOrderFor\(rawItems\), \[rawItems\]\);/);
   assert.match(screen, /feedSession = \{ \.\.\.feedSession, order: sessionOrder \};\s*lastSessionFirst = sessionOrder\[0\];/);
   assert.match(screen, /const items = useMemo\(\(\) => orderTikTokFeedItems\(rawItems \|\| \[\], sessionOrder\), \[rawItems, sessionOrder\]\);/);
   // The restored post is found by id, so Back keeps the same post in the same order; preload ±1 and
