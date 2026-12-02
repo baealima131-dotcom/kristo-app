@@ -26,12 +26,14 @@ test("Kristo/church posts: avatar and name open the Church Overview (Home and Wa
   assert.doesNotMatch(brand, /openChurchProfileFromFeedItem|avatarOpensOverview/);
 });
 
-test("video links: avatar and name open the creator page only; nothing when there is none", () => {
-  assert.match(brand, /externalVideoAccount \? externalCreatorPageUrl\(item\) : null/);
-  assert.match(brand, /const canOpen = externalVideoAccount \? Boolean\(creatorPageUrl\) : Boolean\(churchId\);/);
-  assert.match(block(brand, "const openProfile = useCallback("), /if \(externalVideoAccount\) openExternalProfile\(\);/);
-  assert.match(block(brand, "const openAvatarTarget = useCallback("), /if \(externalVideoAccount\) openExternalProfile\(\);/);
-  assert.match(block(brand, "const openExternalProfile = useCallback("), /if \(creatorPageUrl\) void Linking\.openURL\(creatorPageUrl\)\.catch/);
+test("video links: avatar and name open the in-app Video Account Overview; nothing when it cannot open", () => {
+  // Since 84435350 a video link's account opens app/video-account.tsx in Kristo, never the external page.
+  assert.match(brand, /externalVideoAccount \? canOpenVideoAccountOverview\(item\) : false/);
+  assert.match(brand, /const canOpen = externalVideoAccount \? videoAccountOpenable : Boolean\(churchId\);/);
+  assert.match(block(brand, "const openVideoAccount = useCallback("), /openVideoAccountOverviewFromFeedItem\(item, \{ source: from \}\);/);
+  assert.match(block(brand, "const openProfile = useCallback("), /if \(externalVideoAccount\) openVideoAccount\(source\);/);
+  assert.match(block(brand, "const openAvatarTarget = useCallback("), /if \(externalVideoAccount\) openVideoAccount\(source \? `\$\{source\}-avatar` : undefined\);/);
+  assert.doesNotMatch(brand, /Linking\.openURL/, "the brand row never leaves the app");
 });
 
 test("classic feed identity: name and avatar both open the Church Overview", () => {

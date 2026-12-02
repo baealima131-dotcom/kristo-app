@@ -70,15 +70,20 @@ test("expo-face-detector is gone (unused; its native lib was the only one withou
   }
 });
 
-test("Android versionCode is 118 (published 1.0.8 (118)); iOS version numbers unchanged", () => {
+test("release: Android 1.0.9 (120) unchanged; iOS-only corrective 1.0.10 (23)", () => {
   const app = JSON.parse(read("app.json")).expo;
   const gradle = read("android/app/build.gradle");
   const eas = JSON.parse(read("eas.json"));
-  assert.equal(app.version, "1.0.8");
-  assert.equal(app.android.versionCode, 118);
-  assert.match(gradle, /versionCode 118\n\s+versionName "1\.0\.8"/);
-  // 118 is published; EAS autoIncrement (local version source) makes the next build 119.
+  assert.equal(app.version, "1.0.9");
+  assert.equal(app.android.versionCode, 120);
+  // android/ is not uploaded to EAS (.easignore); build.gradle mirrors the published numbers.
+  assert.match(gradle, /versionCode 120\n\s+versionName "1\.0\.9"/);
+  assert.equal(app.android.version, undefined, "Android keeps the root version (1.0.9)");
+  // iOS 1.0.9 (21) is live, so the version is closed: iOS ships 1.0.10. ios.version overrides the root
+  // version for CFBundleShortVersionString only.
+  assert.equal(app.ios.version, "1.0.10");
+  // 1.0.10 (23) is built (EAS a332edb4); autoIncrement (local version source) makes the next iOS build 24.
   assert.equal(eas.cli.appVersionSource, "local");
   assert.equal(eas.build.production.autoIncrement, true);
-  assert.equal(app.ios.buildNumber, "18");
+  assert.equal(app.ios.buildNumber, "23");
 });

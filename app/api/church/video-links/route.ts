@@ -9,7 +9,7 @@ import { resolveChurchAvatarFields } from "@/app/api/_lib/churchAvatar";
 import { getFeedItemById, listFeedItemsForChurch, upsertFeedItem } from "@/app/api/_lib/store/feedDb";
 import {
   facebookMetadata,
-  parseVideoUrl,
+  parseVideoUrlResolvingTikTokShortLinks,
   tiktokMetadata,
   youtubeMetadata,
 } from "@/app/api/_lib/videoLinkMetadata";
@@ -145,7 +145,15 @@ export async function POST(req: NextRequest) {
     return json({ ok: true, hidden });
   }
 
-  const parsed = parseVideoUrl(body?.url);
+  // TikTok short links (Share → Copy link) are resolved to their /@handle/video/<id> link first.
+  const parsedOrShort = await parseVideoUrlResolvingTikTokShortLinks(body?.url);
+  if (parsedOrShort && "shortLinkUnresolved" in parsedOrShort) {
+    return json(
+      { ok: false, error: "Link hii fupi ya TikTok haikuelekea video ya umma. Bandika link kamili ya video (tiktok.com/@…/video/…)." },
+      422
+    );
+  }
+  const parsed = parsedOrShort;
   if (!parsed) return json({ ok: false, error: "Weka link sahihi ya video ya umma ya YouTube, TikTok au Facebook." }, 400);
 
   try {

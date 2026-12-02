@@ -52,6 +52,119 @@ export function parseVideoUrl(
   return null;
 }
 
+// ---------------------------------------------------------------- TikTok short links
+//
+// TikTok's Share → Copy link gives short links (vm.tiktok.com/<code>, vt.tiktok.com/<code>,
+// www.tiktok.com/t/<code>) that redirect to the public /@handle/video/<id> page. They are
+// resolved server-side with a closed allowlist: only these short-link shapes are ever fetched,
+// every hop must stay on https + a TikTok-owned host (no credentials, no port), redirects are
+// followed manually (max 3 hops, 5 s in total, one retry of a failed request within that budget)
+// and the final link must pass parseVideoUrl as a TikTok video. The response bodies are never read.
+
+export const TIKTOK_SHORT_LINK_MAX_HOPS = 3;
+export const TIKTOK_SHORT_LINK_TIMEOUT_MS = 5000;
+
+function isTikTokOwnedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "tiktok.com" || host.endsWith(".tiktok.com");
+}
+
+function safeTikTokUrl(value: string | URL, base?: URL): URL | null {
+  try {
+    const url = new URL(String(value), base);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+    return isTikTokOwnedHost(url.hostname) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** vm.tiktok.com/<code>, vt.tiktok.com/<code> or (www.|m.)tiktok.com/t/<code> — nothing else. */
+export function isTikTokShortLink(raw: unknown): boolean {
+  const value = String(raw || "").trim();
+  if (!value || value.length > 2048) return false;
+  const url = safeTikTokUrl(value);
+  if (!url) return false;
+  const host = url.hostname.toLowerCase();
+  if (host === "vm.tiktok.com" || host === "vt.tiktok.com") return /^\/[A-Za-z0-9]{4,32}\/?$/.test(url.pathname);
+  if (host === "tiktok.com" || host === "www.tiktok.com" || host === "m.tiktok.com") {
+    return /^\/t\/[A-Za-z0-9]{4,32}\/?$/.test(url.pathname);
+  }
+  return false;
+}
+
+type ShortLinkFetch = (input: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * Resolves a TikTok short link to its /@handle/video/<id> link, or null when it does not lead to
+ * a public TikTok video within the limits (non-TikTok host, too many hops, no video, timeout,
+ * network error). Never throws.
+ */
+export async function resolveTikTokShortLink(
+  raw: unknown,
+  options: { fetchImpl?: ShortLinkFetch; timeoutMs?: number; maxHops?: number } = {}
+): Promise<string | null> {
+  if (!isTikTokShortLink(raw)) return null;
+  const fetchImpl: ShortLinkFetch = options.fetchImpl || ((input, init) => fetch(input, init));
+  const maxHops = options.maxHops ?? TIKTOK_SHORT_LINK_MAX_HOPS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? TIKTOK_SHORT_LINK_TIMEOUT_MS);
+  let current = safeTikTokUrl(String(raw).trim());
+  // One retry per resolution, only when the request itself fails (network error / reset) and the
+  // shared time budget is not used up. Any answer from TikTok — including a rejected redirect — is
+  // final and never retried.
+  let retryLeft = 1;
+  const request = async (target: URL): Promise<Response> => {
+    const init: RequestInit = {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      cache: "no-store",
+      headers: { Accept: "text/html" },
+    };
+    try {
+      return await fetchImpl(target.toString(), init);
+    } catch (error) {
+      if (retryLeft <= 0 || controller.signal.aborted) throw error;
+      retryLeft -= 1;
+      return await fetchImpl(target.toString(), init);
+    }
+  };
+  try {
+    for (let hop = 0; current && hop < maxHops; hop += 1) {
+      const response = await request(current);
+      // Only the Location header is used; the body is discarded unread.
+      await response.body?.cancel().catch(() => undefined);
+      if (response.status < 300 || response.status > 399) return null;
+      // An empty Location would resolve to the current URL itself (a self-loop): reject it.
+      const location = String(response.headers.get("location") || "").trim();
+      const next = location ? safeTikTokUrl(location, current) : null;
+      if (!next || next.toString() === current.toString()) return null;
+      const parsed = parseVideoUrl(next.toString());
+      if (parsed?.provider === "tiktok") return parsed.url.toString();
+      // Another short link may follow (vt → /t/ → video); anything else (home page, login,
+      // photo post) is not a supported public video.
+      if (!isTikTokShortLink(next.toString())) return null;
+      current = next;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** parseVideoUrl, plus TikTok short links resolved first (see resolveTikTokShortLink). */
+export async function parseVideoUrlResolvingTikTokShortLinks(
+  raw: unknown,
+  options?: Parameters<typeof resolveTikTokShortLink>[1]
+): Promise<ReturnType<typeof parseVideoUrl> | { shortLinkUnresolved: true }> {
+  if (!isTikTokShortLink(raw)) return parseVideoUrl(raw);
+  const resolved = await resolveTikTokShortLink(raw, options);
+  return (resolved && parseVideoUrl(resolved)) || { shortLinkUnresolved: true };
+}
+
 function safeCount(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
   const result = Number(value);

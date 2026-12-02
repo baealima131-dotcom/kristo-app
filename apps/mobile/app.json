@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kristo App",
     "slug": "mobile",
-    "version": "1.0.8",
+    "version": "1.0.9",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "scheme": "mobile",
@@ -25,7 +25,8 @@
         "NSPhotoLibraryUsageDescription": "Kristo App uses your photo library so you can select and upload images or videos to your profile, church posts, announcements, and reports. For example, you can choose a photo from your library to add to a church announcement.",
         "ITSAppUsesNonExemptEncryption": false
       },
-      "buildNumber": "18"
+      "buildNumber": "23",
+      "version": "1.0.10"
     },
     "android": {
       "adaptiveIcon": {
@@ -41,7 +42,7 @@
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO"
       ],
-      "versionCode": 118
+      "versionCode": 120
     },
     "web": {
       "bundler": "metro",
