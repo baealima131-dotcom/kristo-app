@@ -70,15 +70,16 @@ test("expo-face-detector is gone (unused; its native lib was the only one withou
   }
 });
 
-test("Android versionCode is 118 (published 1.0.8 (118)); iOS version numbers unchanged", () => {
+test("release 1.0.9: Android 1.0.9 (120) and iOS 1.0.9 (22), as built by EAS", () => {
   const app = JSON.parse(read("app.json")).expo;
   const gradle = read("android/app/build.gradle");
   const eas = JSON.parse(read("eas.json"));
-  assert.equal(app.version, "1.0.8");
-  assert.equal(app.android.versionCode, 118);
-  assert.match(gradle, /versionCode 118\n\s+versionName "1\.0\.8"/);
-  // 118 is published; EAS autoIncrement (local version source) makes the next build 119.
+  assert.equal(app.version, "1.0.9");
+  assert.equal(app.android.versionCode, 120);
+  // android/ is not uploaded to EAS (.easignore); build.gradle mirrors the published numbers.
+  assert.match(gradle, /versionCode 120\n\s+versionName "1\.0\.9"/);
+  // 1.0.9 (120) / (22) are built; EAS autoIncrement (local version source) makes the next builds 121 / 23.
   assert.equal(eas.cli.appVersionSource, "local");
   assert.equal(eas.build.production.autoIncrement, true);
-  assert.equal(app.ios.buildNumber, "18");
+  assert.equal(app.ios.buildNumber, "22");
 });
