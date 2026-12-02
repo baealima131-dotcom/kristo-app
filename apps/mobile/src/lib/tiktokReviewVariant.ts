@@ -3,8 +3,8 @@
  *
  * The default (and fallback) is the compliant official-embed layout: TikTok's logo, author header
  * and public counts stay visible and uncovered. This variant exists only so TikTok can review it
- * and decide whether it is acceptable (see docs/tiktok-review-variant.md). Until TikTok approves it
- * in writing it must never reach real users (no store, TestFlight or internal distribution build).
+ * and decide whether it is acceptable (see docs/tiktok-review-variant.md). Owner decision 2026-12-02:
+ * TestFlight testers only while TikTok's written approval is requested; no public release without it.
  *
  * What it changes (and nothing else):
  * - An opaque Kristo panel (bottom right) covers TikTok's native interaction area — its like /
@@ -16,20 +16,25 @@
  * Not changed: the video itself (same official Embed Player, same TikTok source URL, never
  * downloaded / re-hosted / cropped / scaled), TikTok's logo and TikTok's author header (visible).
  *
- * On only when BOTH hold: a development build (__DEV__) AND Metro was started with
- * EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT=1. A production / store build can never turn it on.
+ * On only when BOTH hold (dev and store builds alike):
+ * 1. the build has it: EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT=1 at build time (Metro, or the EAS profile env);
+ * 2. the server kill switch says ON: GET /api/app-config/tiktok-panel → tiktokReviewPanel: true, set by
+ *    the Vercel env KRISTO_TIKTOK_REVIEW_PANEL=1 (src/lib/tiktokPanelSwitch.ts). OFF, an error or a
+ *    timeout → the compliant layout.
+ * Distribution (TestFlight / store) still needs the owner's decision; see docs/tiktok-review-variant.md.
  */
 
-export function tiktokReviewVariantEnabled(isDevBuild: unknown, flag: unknown): boolean {
-  return isDevBuild === true && String(flag ?? "").trim() === "1";
+/** The build includes the panel (EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT is exactly "1"). */
+export function tiktokReviewVariantBuildEnabled(flag: unknown): boolean {
+  return String(flag ?? "").trim() === "1";
 }
 
-declare const __DEV__: boolean | undefined;
+/** Shown only when the build has it AND the server kill switch is ON. */
+export function tiktokReviewVariantActive(buildEnabled: unknown, serverOn: unknown): boolean {
+  return buildEnabled === true && serverOn === true;
+}
 
-export const TIKTOK_REVIEW_VARIANT = tiktokReviewVariantEnabled(
-  typeof __DEV__ !== "undefined" ? __DEV__ : false,
-  process.env.EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT
-);
+export const TIKTOK_REVIEW_VARIANT_BUILD = tiktokReviewVariantBuildEnabled(process.env.EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT);
 
 /** Exactly what the variant covers / keeps (also listed in docs/tiktok-review-variant.md). */
 export const TIKTOK_REVIEW_VARIANT_COVERS = [
