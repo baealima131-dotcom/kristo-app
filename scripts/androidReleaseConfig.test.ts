@@ -70,7 +70,7 @@ test("expo-face-detector is gone (unused; its native lib was the only one withou
   }
 });
 
-test("release: Android 1.0.9 (120) unchanged; iOS-only corrective 1.0.10 (23)", () => {
+test("release: Android 1.0.9 (120) unchanged; iOS 1.0.10 (24) with the TikTok panel switch", () => {
   const app = JSON.parse(read("app.json")).expo;
   const gradle = read("android/app/build.gradle");
   const eas = JSON.parse(read("eas.json"));
@@ -82,8 +82,8 @@ test("release: Android 1.0.9 (120) unchanged; iOS-only corrective 1.0.10 (23)", 
   // iOS 1.0.9 (21) is live, so the version is closed: iOS ships 1.0.10. ios.version overrides the root
   // version for CFBundleShortVersionString only.
   assert.equal(app.ios.version, "1.0.10");
-  // 1.0.10 (23) is built (EAS a332edb4); autoIncrement (local version source) makes the next iOS build 24.
+  // 1.0.10 (24) is built (EAS 032147d6); autoIncrement (local version source) makes the next iOS build 25.
   assert.equal(eas.cli.appVersionSource, "local");
   assert.equal(eas.build.production.autoIncrement, true);
-  assert.equal(app.ios.buildNumber, "23");
+  assert.equal(app.ios.buildNumber, "24");
 });

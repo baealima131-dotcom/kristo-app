@@ -133,6 +133,7 @@ import {
   filterHomeFeedRowsBySearchQuery,
   parseHomeFeedSearchQueryParam,
 } from "@/app/api/_lib/homeFeedSearch";
+import { isTikTokVideoLinkFeedItem } from "@/app/api/_lib/homeFeedTikTokExclusion";
 import {
   CHURCH_LIVE_CONTROL_ROOM_ID,
   denyIfLiveControlSuspended,
@@ -3254,6 +3255,8 @@ async function handleFeedGet(
         // Church Video Links carry the church's id but belong to the Home Feed only; the church
         // feed / room stays as it was.
         if (!isGlobalFeedScope && isExternalVideoLinkFeedItem(x)) return false;
+        // TikTok link posts belong to the TikTok vertical feed only, never to the Home Feed.
+        if (isTikTokVideoLinkFeedItem(x)) return false;
         const isMediaUpload =
           String(x?.source || "") === "media-upload" ||
           String(x?.ownershipType || "") === "media";
