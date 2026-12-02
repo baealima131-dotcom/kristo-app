@@ -785,20 +785,35 @@ test("UI polish: Kristo purple top bar, Save + Report only on the rail, refined 
 
 // ---------------------------------------------------------------- EXPERIMENTAL TikTok review variant
 
-test("review variant: dev builds only with the explicit flag; production can never enable it", async () => {
+test("review variant: build flag (any build) AND server kill switch; iOS production profile only", async () => {
   const variant = await import("../apps/mobile/src/lib/tiktokReviewVariant.ts");
-  assert.equal(variant.tiktokReviewVariantEnabled(true, "1"), true);
-  for (const [dev, flag] of [[false, "1"], [true, "0"], [true, ""], [true, undefined], [true, "true"], ["true", "1"], [undefined, "1"]]) {
-    assert.equal(variant.tiktokReviewVariantEnabled(dev, flag), false, `${dev}/${flag}`);
+  assert.equal(variant.tiktokReviewVariantBuildEnabled("1"), true);
+  for (const flag of ["0", "", undefined, "true", "yes", " 0 "]) {
+    assert.equal(variant.tiktokReviewVariantBuildEnabled(flag), false, String(flag));
   }
-  // In node (no __DEV__) it is off; the module reads only EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT.
-  assert.equal(variant.TIKTOK_REVIEW_VARIANT, false);
+  // Shown only when the build has it AND the server says ON.
+  assert.equal(variant.tiktokReviewVariantActive(true, true), true);
+  for (const [build, server] of [[true, false], [false, true], [false, false], [true, undefined], ["true", true], [true, "true"]]) {
+    assert.equal(variant.tiktokReviewVariantActive(build, server), false, `${build}/${server}`);
+  }
+  // In node the env flag is absent: the build flag is off.
+  assert.equal(variant.TIKTOK_REVIEW_VARIANT_BUILD, false);
   const src = read("apps/mobile/src/lib/tiktokReviewVariant.ts");
-  assert.match(src, /tiktokReviewVariantEnabled\(\s*typeof __DEV__ !== "undefined" \? __DEV__ : false,\s*process\.env\.EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT\s*\)/);
-  // Never in the repo's env files / app config.
-  for (const f of ["apps/mobile/app.json", "apps/mobile/eas.json"]) {
-    if (fs.existsSync(path.join(root, f))) assert.doesNotMatch(read(f), /TIKTOK_REVIEW_VARIANT/, f);
+  assert.match(src, /TIKTOK_REVIEW_VARIANT_BUILD = tiktokReviewVariantBuildEnabled\(process\.env\.EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT\)/);
+  assert.doesNotMatch(src, /export const TIKTOK_REVIEW_VARIANT =/, "no always-on constant: the screen asks the hook");
+  // Build config: only the iOS production build carries the flag (Android production and other profiles do not).
+  assert.doesNotMatch(read("apps/mobile/app.json"), /TIKTOK_REVIEW_VARIANT/);
+  const eas = JSON.parse(read("apps/mobile/eas.json"));
+  assert.equal(eas.build.production.ios.env.EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT, "1");
+  assert.equal(eas.build.production.env.EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT, undefined);
+  assert.equal(eas.build.production.android?.env?.EXPO_PUBLIC_TIKTOK_REVIEW_VARIANT, undefined);
+  for (const profile of ["development", "preview", "app-store-review"]) {
+    assert.equal(JSON.stringify(eas.build[profile] || {}).includes("TIKTOK_REVIEW_VARIANT"), false, profile);
   }
+  // Both feed components read the value from the hook (build flag AND server switch), nothing else.
+  const screen = read("apps/mobile/app/video-links/index.tsx");
+  assert.equal((screen.match(/const TIKTOK_REVIEW_VARIANT = useTikTokReviewVariant\(\);/g) || []).length, 2);
+  assert.match(screen, /if \(TIKTOK_REVIEW_VARIANT_BUILD\) void refreshTikTokPanelSwitch\(\);/);
 });
 
 test("review variant: panel covers TikTok's whole native column (measured) + paused gear; logo untouched", async () => {

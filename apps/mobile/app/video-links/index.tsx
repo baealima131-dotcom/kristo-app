@@ -60,7 +60,7 @@ import {
   REVIEW_LIKE_ACTIONS,
   REVIEW_PANEL_ACTIONS,
   REVIEW_PILL,
-  TIKTOK_REVIEW_VARIANT,
+  TIKTOK_REVIEW_VARIANT_BUILD,
   doubleTapShouldLike,
   isDoubleTap,
   isTikTokHeaderTap,
@@ -68,6 +68,7 @@ import {
   reviewPanelHeight,
   tiktokProfileUrlFromVideoUrl,
 } from "@/src/lib/tiktokReviewVariant";
+import { refreshTikTokPanelSwitch, useTikTokReviewVariant } from "@/src/lib/tiktokPanelSwitch";
 import { markPostReportedLocally } from "@/src/lib/homeFeedReport";
 import { baseFeedId } from "@/src/lib/scheduleSlotUtils";
 import { setVideoPlaybackPrefs, useVideoPlaybackPrefs } from "@/src/lib/videoPlaybackPrefs";
@@ -79,6 +80,9 @@ import {
   tiktokFeedStartIndex,
   type TikTokFeedSession,
 } from "@/src/lib/tiktokFeedLoop";
+
+// Ask the purple-panel kill switch early (when this route loads), so the first page has the answer.
+if (TIKTOK_REVIEW_VARIANT_BUILD) void refreshTikTokPanelSwitch();
 
 /**
  * TikTok-only video-link feed (Home long-press): one post per screen, full screen, swiped up /
@@ -234,6 +238,8 @@ function TikTokFeedPage({
   onSave: (item: any) => void;
   onReport: (item: any) => void;
 }) {
+  // Purple panel: this build has it AND the server kill switch is ON (else the compliant layout).
+  const TIKTOK_REVIEW_VARIANT = useTikTokReviewVariant();
   const cover = resolveBestFeedPosterUri(item, String(item?.id || ""));
   const { width: pageWidth } = useWindowDimensions();
   const [tapSignal, setTapSignal] = useState(0);
@@ -543,6 +549,8 @@ function HeartBurst({ x, y, onDone }: { x: number; y: number; onDone: () => void
 }
 
 export default function TikTokVideoLinksScreen() {
+  // Purple panel: this build has it AND the server kill switch is ON (else the compliant layout).
+  const TIKTOK_REVIEW_VARIANT = useTikTokReviewVariant();
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<TikTokLinkFeed | null>(() => peekTikTokLinkFeed());
   const [loading, setLoading] = useState(!data);
